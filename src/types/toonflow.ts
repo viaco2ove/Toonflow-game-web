@@ -569,6 +569,10 @@ export interface VoiceModelConfig {
   cacheReadPricePer1M?: number;
   currency?: string;
   modes?: string[];
+  /** 语音合成分段模式：punctuation=按标点符号 / chars=按字数（空=默认按标点符号） */
+  segmentMode?: "punctuation" | "chars" | "";
+  /** 按字数模式的字数上限（默认 100） */
+  segmentChars?: number | null;
   createTime?: number;
 }
 
@@ -601,6 +605,10 @@ export interface ModelConfigItem {
   temperature?: number;
   topP?: number;
   remark?: string;
+  /** 语音合成分段模式：punctuation=按标点符号 / chars=按字数（空=默认按标点符号） */
+  segmentMode?: "punctuation" | "chars" | "";
+  /** 按字数模式的字数上限（默认 100） */
+  segmentChars?: number | null;
   createTime?: number;
 }
 
@@ -620,6 +628,10 @@ export interface ModelConfigPayload {
   temperature?: number;
   topP?: number;
   remark?: string;
+  /** 语音合成分段模式：punctuation=按标点符号 / chars=按字数；非语音合成传 null */
+  segmentMode?: "punctuation" | "chars" | null;
+  /** 按字数模式的字数上限（默认 100）；非按字数传 null */
+  segmentChars?: number | null;
 }
 
 export interface ModelTestResult {

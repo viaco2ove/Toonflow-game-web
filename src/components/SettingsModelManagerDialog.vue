@@ -247,6 +247,9 @@ const form = reactive({
   temperature: 0.3,
   topP: 0.5,
   remark: "",
+  // 语音合成「分段」配置：punctuation=按标点符号 / chars=按字数（默认按标点符号、100 字）
+  segmentMode: "punctuation" as "punctuation" | "chars",
+  segmentChars: 100,
 });
 
 const testResult = reactive({
@@ -315,6 +318,8 @@ const modelTypeOptions = computed(() => {
 
 const shouldShowModelType = computed(() => props.configType !== "image" && modelTypeOptions.value.length > 1);
 const shouldShowTokenPricing = computed(() => props.configType === "text");
+// 语音合成（tts）类型才显示「分段」配置（按标点符号/按字数）
+const shouldShowSegmentConfig = computed(() => props.configType === "voice" && form.modelType === "tts");
 const usesLocalAvatarMatting = computed(() => props.slotKey === "storyAvatarMattingModel" && isLocalAvatarMattingManufacturer(form.manufacturer));
 const usesMossTtsNano = computed(() => isMossTtsNanoManufacturer(form.manufacturer));
 const usesQwen060 = computed(() => isQwen060Manufacturer(form.manufacturer));
@@ -885,6 +890,15 @@ function normalizePriceInput(input: unknown): number {
   return Math.round(value * 1_000_000) / 1_000_000;
 }
 
+/**
+ * 规范化「按字数分段」的字数输入：取正整数并 clamp 到 10~500，非法时回退默认 100
+ */
+function normalizeSegmentCharsInput(input: unknown): number {
+  const value = Number(input);
+  if (!Number.isFinite(value) || value <= 0) return 100;
+  return Math.min(500, Math.max(10, Math.round(value)));
+}
+
 function formatPricePer1M(input: unknown, currency = "CNY"): string {
   const value = normalizePriceInput(input);
   if (value <= 0) return "-";
@@ -921,6 +935,9 @@ function openCreate() {
   form.temperature = 0.3;
   form.topP = 0.5;
   form.remark = "";
+  // 新增时分段配置给默认值：按标点符号 / 100 字
+  form.segmentMode = "punctuation";
+  form.segmentChars = 100;
   localAvatarMattingStatus.value = null;
   syncModelPreset(form.model);
   showEditor.value = true;
@@ -952,6 +969,9 @@ function openEdit(row: ModelConfigItem) {
   form.temperature = Number.isFinite(Number(row.temperature)) ? Number(row.temperature) : 0.3;
   form.topP = Number.isFinite(Number(row.topP)) ? Number(row.topP) : 0.5;
   form.remark = String(row.remark || "").trim();
+  // 回填分段配置：未配置（空/null）时显示默认值「按标点符号 / 100 字」
+  form.segmentMode = row.segmentMode === "chars" ? "chars" : "punctuation";
+  form.segmentChars = normalizeSegmentCharsInput(row.segmentChars);
   localAvatarMattingStatus.value = null;
   syncModelPreset(form.model);
   showEditor.value = true;
@@ -990,6 +1010,9 @@ async function submitEditor() {
         temperature: shouldShowTokenPricing.value ? form.temperature : undefined,
         topP: shouldShowTokenPricing.value ? form.topP : undefined,
         remark: form.remark.trim() || undefined,
+        // 分段配置：仅语音合成（tts）类型提交；其他类型传 null 清掉残留值
+        segmentMode: shouldShowSegmentConfig.value ? form.segmentMode : null,
+        segmentChars: shouldShowSegmentConfig.value ? normalizeSegmentCharsInput(form.segmentChars) : null,
       });
     } else {
       WebDebugLogUtil.log("[submitEditor] addManagedModelConfig", {
@@ -1014,6 +1037,9 @@ async function submitEditor() {
         temperature: shouldShowTokenPricing.value ? form.temperature : undefined,
         topP: shouldShowTokenPricing.value ? form.topP : undefined,
         remark: form.remark.trim() || undefined,
+        // 分段配置：仅语音合成（tts）类型提交；其他类型传 null 清掉残留值
+        segmentMode: shouldShowSegmentConfig.value ? form.segmentMode : null,
+        segmentChars: shouldShowSegmentConfig.value ? normalizeSegmentCharsInput(form.segmentChars) : null,
       });
     }
     showEditor.value = false;
@@ -1255,6 +1281,28 @@ async function confirmBinding() {
             type="text"
             placeholder="请输入模型标识"
           />
+        </div>
+        <!-- 语音合成分段配置：控制待合成文本的切分方式（仅 tts 类型显示） -->
+        <div v-if="shouldShowSegmentConfig" class="field">
+          <label>分段</label>
+          <select v-model="form.segmentMode" class="select">
+            <option value="punctuation">按标点符号</option>
+            <option value="chars">按字数</option>
+          </select>
+          <div v-if="form.segmentMode === 'chars'" class="segment-chars-row">
+            <input
+              v-model.number="form.segmentChars"
+              class="input segment-chars-input"
+              type="number"
+              min="10"
+              max="500"
+              step="10"
+            />
+            <span class="segment-chars-unit">字</span>
+          </div>
+          <div class="settings-field-hint">
+            {{ form.segmentMode === "chars" ? `文本攒到 ${normalizeSegmentCharsInput(form.segmentChars)} 字左右合成一次；默认 100 字。` : "每个标点句单独合成一次（默认）。" }}
+          </div>
         </div>
         <div v-if="usesLocalAvatarMatting" class="field">
           <label>本地安装</label>

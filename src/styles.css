@@ -2564,6 +2564,26 @@ a {
   color: #567052;
 }
 
+/* 语音合成分段配置：按字数模式的「字数输入 + 单位」一行布局 */
+.segment-chars-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 提高特异性：全局 .input 的 width:100% 定义在后，会覆盖同特异性的宽度设置 */
+input.segment-chars-input {
+  width: 120px;
+  flex: 0 0 auto;
+}
+
+.segment-chars-unit {
+  font-size: 13px;
+  color: #495e7a;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
 .settings-test-modal {
   width: min(92vw, 720px);
 }

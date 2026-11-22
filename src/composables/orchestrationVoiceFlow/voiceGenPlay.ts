@@ -50,6 +50,7 @@ import {
   clearRuntimeVoiceIndicator,
   setRuntimeVoiceIndicator,
 } from "./state";
+import { startSentencePlayback, finishSentencePlayback } from "./streamlinesSteamGen";
 
 // ============== 常量 ==============
 const RUNTIME_FAST_PREVIEW_FORMAT = "mp3";
@@ -553,16 +554,19 @@ export async function playMessageAudioWithBinding(
   });
   stopRuntimeVoicePlayback();
   const requestId = runtimeVoiceRequestId;
+  // 按绑定的语音模型配置决定分段方式（按标点符号/按字数），未配置走默认（按标点/100字兜底）
+  const segmentOptions = getStore().voiceSegmentConfigFor(binding.configId);
   WebDebugLogUtil.log("[voiceGenPlay] playMessageAudioWithBinding init", {
     messageId: message.id,
     requestId,
     binding: { mode: binding.mode, presetId: binding.presetId, roleId: binding.roleId, configId: binding.configId },
-    segments: splitSpeechSegments(speakable).length,
+    segment: segmentOptions,
+    segments: splitSpeechSegments(speakable, segmentOptions).length,
   });
   if (manual) {
     getStore().state.menuVisibleHint = "正在生成语音";
   }
-  const segments = splitSpeechSegments(speakable);
+  const segments = splitSpeechSegments(speakable, segmentOptions);
   if (!segments.length) return false;
   setRuntimeVoiceIndicator(message, "loading", messageUiKey(message));
   for (const segment of segments) {
@@ -641,6 +645,112 @@ export async function playMessageAudioWithBinding(
     await sleep(120);
   }
   return true;
+}
+
+// ============== 流式分句攒批播放器 ==============
+/** 分句攒批播放器：把流式推送的句子按语音模型「分段」配置逐句或攒批合成播放 */
+export interface SentenceBatchPlayer {
+  /** 消费一个句子：标点模式立即合成播放；字数模式先攒批，达到字数阈值自动 flush */
+  add(sentence: string, sentenceIndex: number): Promise<boolean>;
+  /** 把剩余攒批文本合成播放（流结束/尾句循环结束后调用） */
+  flushRemaining(): Promise<boolean>;
+  /** 丢弃未合成的缓冲并把区间句子标记为失败（取消/关闭语音时调用，避免状态表残留 pending） */
+  discard(): void;
+}
+
+/**
+ * 创建流式分句攒批播放器
+ *
+ * 按消息绑定的语音模型「分段」配置决定播放策略：
+ * - 按标点符号（默认）：与历史行为一致，每个句子单独合成播放一次
+ * - 按字数：把相邻句子攒进缓冲，可朗读字数达到上限（默认100）再合成播放一次，
+ *   让"按字数分段"真正生效（否则后端逐句推送导致每句都远小于上限，字数切分永不触发）
+ *
+ * @param getMessage 消息获取函数（流式过程中消息对象会被刷新，播放时取最新值）
+ * @param messageKey 消息key（播放状态表的索引）
+ */
+export function createSentenceBatchPlayer(
+  getMessage: () => MessageItem,
+  messageKey: string,
+): SentenceBatchPlayer {
+  const store = getStore();
+  /** 动态读取当前分段配置（用户可能刚在设置页改过，按字数/标点） */
+  const currentSegmentOptions = () => {
+    // getMessage() 可能短暂返回 null（消息被 commit 替换 id 的瞬间），此时不解析绑定、用默认分段配置
+    const message = getMessage();
+    return message
+      ? store.voiceSegmentConfigFor(resolveMessageVoiceBinding(message)?.configId)
+      : store.voiceSegmentConfigFor(null);
+  };
+  const segmentOptions = currentSegmentOptions();
+  let bufferText = ""; // 攒批中的待合成文本
+  let startIndex = -1; // 本批第一个句子索引
+  let lastIndex = -1; // 本批最后一个句子索引
+
+  /** 合成并播放当前缓冲，并把区间内所有句子按结果标记到播放状态表 */
+  async function flush(): Promise<boolean> {
+    if (startIndex < 0) return false;
+    const text = bufferText;
+    const from = startIndex;
+    const to = lastIndex;
+    bufferText = "";
+    startIndex = -1;
+    lastIndex = -1;
+    const speakable = normalizePlayableSpeechText(text);
+    // 消息对象已不可得（commit 替换 id / 会话清理）时不能把 null 传进播放链，
+    // 标记区间失败后退出，避免 TypeError 卡死整个 reveal 链路
+    const target = getMessage();
+    if (!speakable || !target) {
+      for (let idx = from; idx <= to; idx += 1) finishSentencePlayback(messageKey, idx, false);
+      return false;
+    }
+    startSentencePlayback(messageKey, from);
+    // 一批句子合成一段音频播放，waitForCompletion=true 与原逐句播放时序一致
+    const played = await playMessageAudio(target, false, true, speakable);
+    for (let idx = from; idx <= to; idx += 1) finishSentencePlayback(messageKey, idx, played);
+    return played;
+  }
+
+  return {
+    async add(sentence: string, sentenceIndex: number): Promise<boolean> {
+      // 每次消费句子时重新读取分段配置，支持用户在设置页实时切换按标点/按字数
+      const options = currentSegmentOptions();
+      // 按标点符号模式：与原逻辑一致，每句立即合成播放
+      if (options.mode !== "chars") {
+        // 消息对象失效时跳过播放并推进状态表，防 null 传入播放链
+        const target = getMessage();
+        if (!target) {
+          finishSentencePlayback(messageKey, sentenceIndex, false);
+          return false;
+        }
+        startSentencePlayback(messageKey, sentenceIndex);
+        const played = await playMessageAudio(target, false, true, sentence);
+        finishSentencePlayback(messageKey, sentenceIndex, played);
+        return played;
+      }
+      // 按字数模式：先攒批，可朗读长度达到上限再合成
+      bufferText = bufferText ? `${bufferText}${sentence}` : sentence;
+      if (startIndex < 0) startIndex = sentenceIndex;
+      lastIndex = sentenceIndex;
+      if (normalizePlayableSpeechText(bufferText).replace(/\s/g, "").length >= options.maxChars) {
+        return await flush();
+      }
+      return false;
+    },
+    async flushRemaining(): Promise<boolean> {
+      return await flush();
+    },
+    discard(): void {
+      const from = startIndex;
+      const to = lastIndex;
+      bufferText = "";
+      startIndex = -1;
+      lastIndex = -1;
+      for (let idx = from; idx <= to; idx += 1) {
+        if (idx >= 0) finishSentencePlayback(messageKey, idx, false);
+      }
+    },
+  };
 }
 
 /**

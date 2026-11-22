@@ -3,11 +3,12 @@
  *
  * 职责：
  * - 等待消息揭示完成（包括流式逐句播放）
- * - 流式台词处理
+ * - 流式台词处理（按语音模型「分段」配置逐句合成或攒批合成）
  * - 静音模式处理
  */
 import { computed } from "vue";
 import { useToonflowStore } from "../useToonflowStore";
+import type { MessageItem } from "../../types/toonflow";
 import { WebDebugLogUtil } from "../../utils/WebDebugLogUtil";
 import {
   sleep,
@@ -20,13 +21,12 @@ import {
   estimateRevealDelayMs,
   canPlayerSpeak,
 } from "./textUtils";
-import { playMessageAudio } from "./voiceGenPlay";
+import { playMessageAudio, createSentenceBatchPlayer, type SentenceBatchPlayer } from "./voiceGenPlay";
 import { setRuntimeVoiceIndicator, clearRuntimeVoiceIndicator } from "./state";
 import {
   startMessagePlayback,
-  startSentencePlayback,
-  finishSentencePlayback,
   handleStreamSentence,
+  finishSentencePlayback,
   isAllSentencesPlayed,
   isLastSentencePlayed,
   getMessagePlaybackState,
@@ -149,6 +149,28 @@ export async function waitForMessageReveal(messageKey: string, isCancelled: () =
   let streamedSentenceCount = 0;
   let streamedVoicePlayed = false;
   if (isStreamingMsg(currentMessage)) {
+    // 分句攒批播放器（按语音模型「分段」配置决定逐句/攒批），首句消费时才创建并兜底加载配置。
+    // 用 holder 对象保存：let 变量在闭包赋值后 TS 仍按 null 收窄，属性访问不受影响
+    const batchPlayerRef: { player: SentenceBatchPlayer | null } = { player: null };
+    // 消息 commit 替换 id 后 getLatest(messageKey) 会短暂/持续返回 null，
+    // 记住最近一次非 null 的消息对象兜底，保证攒批中的文本仍能播放出来
+    let lastSeenMessage: MessageItem = currentMessage;
+    const getPlaybackMessage = (): MessageItem => {
+      const latest = getLatest(messageKey);
+      if (latest) {
+        lastSeenMessage = latest;
+        return latest;
+      }
+      return lastSeenMessage;
+    };
+    const ensureBatchPlayer = async (): Promise<SentenceBatchPlayer> => {
+      if (!batchPlayerRef.player) {
+        // 每次 reveal 都拉一次最新语音配置（用户在设置页改过分段配置后立即生效）
+        await getStore().ensureVoiceSegmentConfigs(true).catch(() => { });
+        batchPlayerRef.player = createSentenceBatchPlayer(getPlaybackMessage, messageKey);
+      }
+      return batchPlayerRef.player;
+    };
     while (!isCancelled()) {
       currentMessage = getLatest(messageKey);
       if (!currentMessage) {
@@ -185,24 +207,21 @@ export async function waitForMessageReveal(messageKey: string, isCancelled: () =
         // 把这个 sentence 写入播放状态追踪表（pending）
         handleStreamSentence(sentence, messageKey);
         getStore().setRuntimeMessageStatus(currentMessage.id, "voicing");
-        WebDebugLogUtil.log("[voice时序] 流式逐句播放", {
+        WebDebugLogUtil.log("[voice时序] 流式逐句消费", {
           消息id: currentMessage.id,
           句序号: streamedSentenceCount,
           句内容: sentence?.slice(0, 30),
         });
-        startSentencePlayback(messageKey, sentenceIndex);
-        WebDebugLogUtil.log("[messageReveal] playMessageAudio start", {
-          messageId: currentMessage.id,
-          sentenceIndex,
-          sentence: sentence?.slice(0, 60),
-        });
-        const played = await playMessageAudio(currentMessage, false, true, sentence);
-        WebDebugLogUtil.log("[messageReveal] playMessageAudio result", {
-          messageId: currentMessage.id,
-          sentenceIndex,
-          played,
-        });
-        finishSentencePlayback(messageKey, sentenceIndex, played);
+        // 按语音模型分段配置播放：标点模式逐句合成，字数模式攒批（播放状态表由播放器内部推进）
+        // 异常就地捕获推进状态，避免中断 reveal 链路导致 runtimeRevealPending 卡死
+        let played = false;
+        try {
+          const player = await ensureBatchPlayer();
+          played = await player.add(sentence, sentenceIndex);
+        } catch (err) {
+          console.error("[messageReveal] 分句播放异常，跳过该段", err);
+          finishSentencePlayback(messageKey, sentenceIndex, false);
+        }
         streamedVoicePlayed = streamedVoicePlayed || played;
         logMessageSnapshot(`after-sentence-${sentenceIndex + 1}`, currentMessage, sentences, messageKey);
       }
@@ -210,6 +229,7 @@ export async function waitForMessageReveal(messageKey: string, isCancelled: () =
     }
     if (isCancelled()) {
       // cancel 时仍需推进状态，否则消息会卡在 voicing 导致后续编排永远不触发
+      batchPlayerRef.player?.discard(); // 丢弃未合成的攒批缓冲，避免状态表残留 pending
       currentMessage = getLatest(messageKey) || currentMessage;
       WebDebugLogUtil.log("[voice打断] waitForMessageReveal cancelled", {
         messageKey,
@@ -235,16 +255,29 @@ export async function waitForMessageReveal(messageKey: string, isCancelled: () =
       if (!sentence) continue;
       handleStreamSentence(sentence, messageKey);
       getStore().setRuntimeMessageStatus(currentMessage.id, "voicing");
-      WebDebugLogUtil.log("[voice时序] 流式尾句播放", {
+      WebDebugLogUtil.log("[voice时序] 流式尾句消费", {
         消息id: currentMessage.id,
         句序号: streamedSentenceCount,
         句内容: sentence?.slice(0, 30),
       });
-      startSentencePlayback(messageKey, sentenceIndex);
-      const played = await playMessageAudio(currentMessage, false, true, sentence);
-      finishSentencePlayback(messageKey, sentenceIndex, played);
+      const player = await ensureBatchPlayer();
+      const played = await player.add(sentence, sentenceIndex);
       streamedVoicePlayed = streamedVoicePlayed || played;
       logMessageSnapshot(`after-tail-sentence-${sentenceIndex + 1}`, currentMessage, sentences, messageKey);
+    }
+    // 流结束：剩余攒批文本合成播放；取消/关闭语音时丢弃缓冲并推进状态表
+    if (batchPlayerRef.player) {
+      if (isCancelled() || !isAutoVoiceEnabled()) {
+        batchPlayerRef.player.discard();
+      } else {
+        // 异常就地捕获，避免中断 reveal 链路导致 runtimeRevealPending 卡死
+        try {
+          const flushed = await batchPlayerRef.player.flushRemaining();
+          streamedVoicePlayed = streamedVoicePlayed || flushed;
+        } catch (err) {
+          console.error("[messageReveal] 尾段播放异常", err);
+        }
+      }
     }
   }
   currentMessage = getLatest(messageKey) || currentMessage;

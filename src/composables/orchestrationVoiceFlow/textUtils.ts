@@ -6,14 +6,14 @@
 import type { MessageItem } from "../../types/toonflow";
 
 const RUNTIME_VOICE_CACHE_LIMIT = 60;
-/**
- * 流式 可以按符号分割，长句40 字分割
- * 非流式 不按符号分割，长句100 字分割
- * 未来：由后台通过数据库来配置是否按符号分割，以及长句分割的字数
- *
- */
-const is_need_symbol_segm =false;
-const MAX_SEGMENT_CHARS = 100;
+
+/** 语音分段选项：mode=分段方式，maxChars=长句/按字数切分的字数上限 */
+export interface SpeechSegmentOptions {
+  /** punctuation=按标点符号切分（长句按 maxChars 兜底）；chars=仅按 maxChars 字数切分 */
+  mode?: "punctuation" | "chars";
+  /** 字数上限，默认 100 */
+  maxChars?: number;
+}
 
 // ============== Store 延迟获取 ==============
 // 避免循环依赖：useToonflowStore 在函数内部延迟获取
@@ -156,7 +156,20 @@ export function estimateRevealDelayMs(text: string): number {
 }
 
 // ============== 文本分句 ==============
-export function splitSpeechSegments(input: string): string[] {
+/**
+ * 把待合成文本切成多个分段
+ *
+ * 分段方式由语音模型配置（t_config.segmentMode/segmentChars）驱动：
+ * - mode="punctuation"：遇到句末标点切分，超长句按 maxChars 兜底
+ * - mode="chars"：忽略标点，累计到 maxChars 字切分（配合流式攒批使用）
+ * 未传 options 时按字数 100 切（与历史默认行为一致）。
+ */
+export function splitSpeechSegments(input: string, options: SpeechSegmentOptions = {}): string[] {
+  const mode = options.mode === "punctuation" ? "punctuation" : "chars";
+  const rawMax = Number(options.maxChars);
+  const maxSegmentChars = Number.isFinite(rawMax) && rawMax > 0
+    ? Math.min(500, Math.max(10, Math.round(rawMax)))
+    : 100;
   const text = normalizePlayableSpeechText(input);
   if (!text) return [];
   const segments: string[] = [];
@@ -169,11 +182,13 @@ export function splitSpeechSegments(input: string): string[] {
   for (const char of text) {
     buffer += char;
     const length = buffer.replace(/\s/g, "").length;
-    if ( is_need_symbol_segm && /[。！？!?；;\n]/.test(char)) {
+    // 按标点符号模式：句末标点处切分
+    if (mode === "punctuation" && /[。！？!?；;\n]/.test(char)) {
       push();
       continue;
     }
-    if (length >= MAX_SEGMENT_CHARS) {
+    // 字数上限兜底（chars 模式的主切分条件 / punctuation 模式的超长句保护）
+    if (length >= maxSegmentChars) {
       push();
     }
   }

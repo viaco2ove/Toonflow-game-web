@@ -4339,6 +4339,69 @@ function createToonflowStore() {
     return key && state.voicePresetsCache[key] ? state.voicePresetsCache[key] : [];
   }
 
+  // ===== 语音合成「分段」配置 =====
+
+  /** 语音分段默认值：按标点符号、长句 100 字兜底（与未配置的存量模型行为一致） */
+  const VOICE_SEGMENT_DEFAULTS = { mode: "punctuation" as "punctuation" | "chars", maxChars: 100 };
+
+  /** 轻量拉取语音模型列表的去重句柄（避免游玩时并发重复请求） */
+  let voiceSegmentConfigsInflight: Promise<void> | null = null;
+
+  /**
+   * 轻量加载语音模型配置（含分段字段），供游玩时兜底与刷新。
+   * 设置面板数据（settingsVoiceConfigs / settingsAiModelMap）只在设置页/绑定弹窗加载；
+   * 直接进游戏开语音时走这里补一次。
+   * 注意：除语音模型列表外还需拉槽位绑定映射——角色未绑专属音色时
+   * voiceSegmentConfigFor 要靠「语音生成」槽位的 configId 做回退。
+   * force=true 时强制刷新（用户在设置页改过 TTS 分段配置后，游玩侧要能立即生效）。
+   */
+  async function ensureVoiceSegmentConfigs(force = false): Promise<void> {
+    if (state.settingsPanelLoaded && !force) return;
+    if (!voiceSegmentConfigsInflight) {
+      voiceSegmentConfigsInflight = (async () => {
+        const [voiceConfigs, aiModelMap] = await Promise.all([
+          api.getVoiceModels().catch(() => [] as VoiceModelConfig[]),
+          api.getAiModelMap().catch(() => [] as AiModelMapItem[]),
+        ]);
+        state.settingsVoiceConfigs = (voiceConfigs || [])
+          .map(normalizeVoiceModelConfig)
+          .filter((item) => String(item.type || "voice").trim() === "voice");
+        // 面板数据未加载时补齐槽位映射；已加载则不覆盖（保持设置面板数据权威）
+        if (!state.settingsAiModelMap.length && aiModelMap.length) {
+          state.settingsAiModelMap = aiModelMap.filter((item) => GAME_MODEL_SLOTS.some((slot) => slot.key === item.key));
+        }
+      })().finally(() => {
+        voiceSegmentConfigsInflight = null;
+      });
+    }
+    await voiceSegmentConfigsInflight;
+  }
+
+  /**
+   * 按语音配置 id 取「分段」配置（模式 + 字数上限），未配置时返回默认值（按标点符号/100字）。
+   * 供播放链路决定逐句合成还是攒批合成。
+   * 注意：角色未绑定专属音色时 binding.configId 为空，实际合成由后端回退到
+   * 「语音生成」槽位绑定的模型，因此这里同样回退到槽位配置查询，保证分段配置生效。
+   */
+  function voiceSegmentConfigFor(configId: number | null | undefined): { mode: "punctuation" | "chars"; maxChars: number } {
+    let key = Number(configId || 0);
+    if (!key) {
+      // 回退：取「语音生成」槽位（storyVoiceModel）绑定的语音模型配置
+      const slotConfigId = Number(
+        state.settingsAiModelMap.find((item: any) => item.key === "storyVoiceModel")?.configId || 0,
+      );
+      if (slotConfigId > 0) key = slotConfigId;
+    }
+    const row = state.settingsVoiceConfigs.find((item) => Number(item.id) === key);
+    // 模式：仅显式配置为 chars 才按字数，其余（punctuation/空/找不到配置）都按标点符号
+    const mode = row?.segmentMode === "chars" ? "chars" : "punctuation";
+    const rawChars = Number(row?.segmentChars);
+    const maxChars = Number.isFinite(rawChars) && rawChars > 0
+      ? Math.min(500, Math.max(10, Math.round(rawChars)))
+      : VOICE_SEGMENT_DEFAULTS.maxChars;
+    return { mode, maxChars };
+  }
+
   function isAdminAccount(): boolean {
     return state.userId === 1 || state.userName.trim().toLowerCase() === "admin";
   }
@@ -4356,6 +4419,9 @@ function createToonflowStore() {
       manufacturer: item.manufacturer,
       baseUrl: normalizeModelConfigItem(item).baseUrl,
       apiKey: item.apiKey,
+      // 语音合成分段配置：透传给模型管理弹窗的编辑回显
+      segmentMode: item.segmentMode,
+      segmentChars: item.segmentChars,
       createTime: item.createTime,
     }));
   }
@@ -8410,6 +8476,8 @@ function createToonflowStore() {
     fetchVoiceModels,
     fetchVoicePresets,
     voicePresetsForConfig,
+    voiceSegmentConfigFor,
+    ensureVoiceSegmentConfigs,
     ensureSettingsPanelData,
     bindGameModel,
     saveSettingsModelGroup,
