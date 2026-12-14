@@ -4611,7 +4611,7 @@ textarea::-webkit-scrollbar-thumb {
  */
 .event-panel__current-summary {
   font-weight: 600;
-  color: #fff;
+  color: rgb(255 255 255 / 0.66);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4683,7 +4683,7 @@ textarea::-webkit-scrollbar-thumb {
   margin-left: auto;
   padding: 1px 8px;
   background: transparent;
-  color: rgba(160, 196, 255, 0.95);
+  color: rgb(160 196 255 / 0.75);
   border: 1px solid rgba(132, 175, 255, 0.45);
   border-radius: 8px;
   font: inherit;
