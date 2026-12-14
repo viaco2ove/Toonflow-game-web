@@ -3450,6 +3450,57 @@ const eventPanelCurrentSummary = computed(() => {
   return current?.summary || "暂无当前事件";
 });
 
+/** 当前事件摘要的 DOM 引用，用于测量文本是否超出可视宽度 */
+const eventPanelSummaryRef = ref<HTMLElement | null>(null);
+
+/**
+ * 跑马灯滚动距离（px）。
+ * 0 表示摘要未溢出、保持静态；大于 0 时按该距离驱动 CSS 位移动画。
+ */
+const eventPanelSummaryMarqueeDistance = ref(0);
+
+/**
+ * 跑马灯内联样式：把滚动距离和时长传给 CSS 动画。
+ * 时长按约 28px/s 计算，长文本不会滚得太快；最少 5s 保证可读。
+ */
+const eventPanelSummaryMarqueeStyle = computed<Record<string, string>>(() => {
+  const distance = eventPanelSummaryMarqueeDistance.value;
+  if (distance <= 0) return {};
+  return {
+    "--marquee-distance": `${distance}px`,
+    "--marquee-duration": `${Math.max(5, Math.round(distance / 28))}s`,
+  };
+});
+
+/**
+ * 测量当前事件摘要是否需要跑马灯。
+ *
+ * 用途：
+ * - scrollWidth 是文本真实宽度，clientWidth 是容器可视宽度，差值即需要滚动的距离；
+ * - 减去 2px 容差，避免临界宽度下反复开启/关闭动画造成抖动。
+ */
+function measureEventPanelSummaryMarquee() {
+  const el = eventPanelSummaryRef.value;
+  if (!el) {
+    eventPanelSummaryMarqueeDistance.value = 0;
+    return;
+  }
+  eventPanelSummaryMarqueeDistance.value = Math.max(0, el.scrollWidth - el.clientWidth - 2);
+}
+
+// 摘要内容变化、面板显隐或 tab 切换后都要重新测量（元素随 v-if 挂载，时机在 nextTick 之后）
+watch(
+  () => [eventPanelCurrentSummary.value, store.state.eventPanelOpen, store.state.eventPanelTab].join("|"),
+  () => nextTick(measureEventPanelSummaryMarquee),
+);
+
+onMounted(() => {
+  window.addEventListener("resize", measureEventPanelSummaryMarquee);
+  // 组件挂载时面板可能已是打开态（例如恢复了上次的展开状态），补一次初始测量
+  nextTick(measureEventPanelSummaryMarquee);
+});
+onBeforeUnmount(() => window.removeEventListener("resize", measureEventPanelSummaryMarquee));
+
 /** 事件 tab：当前事件的「剧情 / 自由」标识 */
 const eventPanelCurrentFlowLabel = computed(() => {
   const current = store.state.eventChainPanel?.current;
@@ -3497,6 +3548,14 @@ const eventPanelChapterNotApplicableText = computed(() => {
 
 /** 章节 tab：已发生的事实（最多 3 条） */
 const eventPanelChapterFacts = computed(() => eventPanelChapterPanel.value?.facts || []);
+
+/**
+ * 章节 tab：事实列表空态文案。
+ * 自由模式的事实来自编排累积而非章节判定，所以空态不能写"尚未判定"。
+ */
+const eventPanelChapterEmptyText = computed(() =>
+  eventPanelChapterPanel.value?.notApplicable ? "尚无编排事实" : "尚未判定",
+);
 
 /** 编排 tab：面板数据 */
 const eventPanelOrchestrationPanel = computed(() => store.state.orchestrationPanel || null);
@@ -5629,7 +5688,17 @@ onBeforeUnmount(() => {
           <div class="event-panel__current">
             <span class="event-panel__current-label">当前事件</span>
             <span class="event-panel__current-flow">{{ eventPanelCurrentFlowLabel }}</span>
-            <span class="event-panel__current-summary">{{ eventPanelCurrentSummary }}</span>
+            <!--
+              当前事件摘要：文本超出可视宽度时自动跑马灯滚动，短文本保持静态。
+              - ref 用于测量 scrollWidth/clientWidth；
+              - 动画只平移内部 track，不改动外层布局，避免挤压进度条与按钮。
+            -->
+            <span
+              ref="eventPanelSummaryRef"
+              class="event-panel__current-summary"
+              :class="{ 'event-panel__current-summary--marquee': eventPanelSummaryMarqueeDistance > 0 }"
+              :style="eventPanelSummaryMarqueeStyle"
+            ><span class="event-panel__current-summary-track">{{ eventPanelCurrentSummary }}</span></span>
             <span v-if="eventPanelProgressText" class="event-panel__current-progress">
               <span class="event-panel__progress" aria-hidden="true">
                 <span
@@ -5712,31 +5781,35 @@ onBeforeUnmount(() => {
 
         <!-- 章节 tab -->
         <div v-else-if="store.state.eventPanelTab === 'chapter'" class="event-panel__body">
-          <!-- ★ 自由模式：章节判定不适用 -->
+          <!--
+            ★ 自由模式：章节判定本身不适用（没有成功/失败/缓和预测），
+              但"发生了什么事实"要照常显示 —— 事实由编排 AI 累积产生。
+          -->
           <div v-if="eventPanelChapterPanel?.notApplicable" class="event-panel__notice event-panel__notice--muted">
             {{ eventPanelChapterNotApplicableText }}
           </div>
-          <template v-else>
-            <div class="event-panel__section-title">发生了什么事实</div>
-            <div class="event-panel__list-wrap">
-              <ul ref="eventPanelChapterListRef" class="event-panel__list event-panel__list--facts">
-                <li v-for="(fact, index) in eventPanelChapterFacts" :key="`fact-${index}`" class="event-panel__fact">
-                  {{ fact }}
-                </li>
-                <li v-if="!eventPanelChapterFacts.length" class="event-panel__empty">尚未判定</li>
-              </ul>
-              <button
-                v-if="eventPanelChapterFacts.length > 3"
-                type="button"
-                class="event-panel__to-bottom"
-                aria-label="滚动到最新事实"
-                @click="scrollChapterFactsToBottom()"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M12 5v14M6 13l6 6 6-6"></path>
-                </svg>
-              </button>
-            </div>
+          <div class="event-panel__section-title">发生了什么事实</div>
+          <div class="event-panel__list-wrap">
+            <ul ref="eventPanelChapterListRef" class="event-panel__list event-panel__list--facts">
+              <li v-for="(fact, index) in eventPanelChapterFacts" :key="`fact-${index}`" class="event-panel__fact">
+                {{ fact }}
+              </li>
+              <li v-if="!eventPanelChapterFacts.length" class="event-panel__empty">{{ eventPanelChapterEmptyText }}</li>
+            </ul>
+            <button
+              v-if="eventPanelChapterFacts.length > 3"
+              type="button"
+              class="event-panel__to-bottom"
+              aria-label="滚动到最新事实"
+              @click="scrollChapterFactsToBottom()"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M6 13l6 6 6-6"></path>
+              </svg>
+            </button>
+          </div>
+          <!-- 成功/失败/缓和预测只属于剧情模式，自由模式不展示 -->
+          <template v-if="!eventPanelChapterPanel?.notApplicable">
             <div class="event-panel__predict event-panel__predict--failure">
               <span class="event-panel__predict-label">失败预测</span>
               <span class="event-panel__predict-text">{{ eventPanelChapterPanel?.failurePrediction || "暂无" }}</span>

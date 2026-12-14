@@ -4605,6 +4605,10 @@ textarea::-webkit-scrollbar-thumb {
   flex: none;
 }
 
+/*
+ * 当前事件摘要：长文本跑马灯。
+ * 外层负责裁剪（overflow），内层 track 负责平移（transform），两者分离避免动画影响布局。
+ */
 .event-panel__current-summary {
   font-weight: 600;
   color: #fff;
@@ -4612,6 +4616,36 @@ textarea::-webkit-scrollbar-thumb {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 68%;
+}
+
+/* 跑马灯内层：inline-block 让 transform 生效，同时不换行 */
+.event-panel__current-summary-track {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/*
+ * 仅在文本溢出时启用动画：
+ * - alternate 让文本来回滚动，而不是滚到末尾瞬间跳回开头；
+ * - 首尾各留 15% 停顿，方便读完整句；
+ * - 鼠标悬停暂停，便于手动阅读。
+ */
+.event-panel__current-summary--marquee .event-panel__current-summary-track {
+  animation: event-panel-summary-marquee var(--marquee-duration, 8s) ease-in-out infinite alternate;
+}
+
+.event-panel__current-summary--marquee:hover .event-panel__current-summary-track {
+  animation-play-state: paused;
+}
+
+@keyframes event-panel-summary-marquee {
+  0%, 15% {
+    transform: translateX(0);
+  }
+  85%, 100% {
+    transform: translateX(calc(-1 * var(--marquee-distance, 0px)));
+  }
 }
 
 /* 事件进度：进度条 + 计数 */
@@ -4666,6 +4700,8 @@ textarea::-webkit-scrollbar-thumb {
 /* 可滚动列表 + 置底按钮 */
 .event-panel__list-wrap {
   position: relative;
+  background: #d3adad33;
+  backdrop-filter: blur(2px);
 }
 
 .event-panel__list {
@@ -4724,9 +4760,9 @@ textarea::-webkit-scrollbar-thumb {
 
 .event-panel__item-flow {
   padding: 0 5px;
-  background: rgba(214, 225, 240, 0.12);
+  background: rgb(152 187 126 / 44%);
   border-radius: 6px;
-  color: rgba(216, 230, 249, 0.78);
+  color: rgb(193 241 58 / 78%);
   font-size: 10px;
   flex: none;
 }
