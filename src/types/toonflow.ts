@@ -445,6 +445,133 @@ export interface StoryInitResult {
 }
 
 /**
+ * 事件链 v2 —— 事件链面板条目。
+ *
+ * 用途：
+ * - 承载「事件」tab 展开后的 5 行记录；
+ * - displayStatus 是后端统一换算过的三态：i 进行中 / s 已完成 / f 已失败，
+ *   前端不再自行判断 eventStatus。
+ */
+export interface EventChainPanelItem {
+  /** 事件序号（1 起） */
+  index: number;
+  /** 事件摘要 */
+  summary: string;
+  /** 事件类型：opening / scene / user / fixed / ending */
+  kind: string;
+  /** 流程类型：introduction / chapter_content / chapter_ending_check / free_runtime */
+  flowType: string;
+  /** 三态显示值：i 进行中 / s 已完成 / f 已失败 */
+  displayStatus: "i" | "s" | "f";
+  /** 事件事实（最多 3 条） */
+  facts: string[];
+  /** 是否是当前正在推进的事件 */
+  isCurrent: boolean;
+  /** 是否是尚未发生（预览）事件 */
+  isUpcoming: boolean;
+}
+
+/**
+ * 事件链 v2 —— 事件链面板数据。
+ */
+export interface EventChainPanelState {
+  current: EventChainPanelItem | null;
+  /** 窗口：当前事件为倒数第 3 条，倒数 4、5 为将要发生的事件 */
+  window: EventChainPanelItem[];
+  progress: { current: number; total: number };
+  /**
+   * 是否处于自由模式。
+   *
+   * 自由模式（章节无完成条件，或事件已切到 free_runtime）：
+   * - 不调用章节判定，也不调用事件进度判定；
+   * - 事件推进完全由编排 AI 负责，事实持续写入 digest；
+   * - 面板据此隐藏章节判定相关内容，并展示自由模式事实流。
+   */
+  isFreeMode: boolean;
+  /** 自由模式下由编排 AI 持续产生的事实（仅自由模式非空） */
+  freeModeFacts: string[];
+}
+
+/**
+ * 事件链 v2 —— 章节判定面板数据。
+ *
+ * 事实（facts）与三种预测（failure/success/neutral）都是章节判定 AI 的产出，
+ * 由后端写入 state.lastChapterJudgeView 后透出。
+ */
+export interface ChapterJudgePanelState {
+  /** continue / guide / success / failed / unknown / free_mode */
+  outcome: string;
+  /** 自由模式下为 true：章节判定不适用，界面应显示说明文案而非空面板 */
+  notApplicable: boolean;
+  /** 自由模式下的说明文案 */
+  notApplicableReason: string;
+  reason: string;
+  matchedRule: string;
+  nextChapterId: number | null;
+  /** 已发生的事实（最多 3 条） */
+  facts: string[];
+  /** 失败预测：什么行为会导致章节失败 */
+  failurePrediction: string;
+  /** 成功预测：什么行为会达成章节成功 */
+  successPrediction: string;
+  /** 缓和预测：什么行为既不失败也不成功，但能继续推进剧情 */
+  neutralPrediction: string;
+  guideSummary: string;
+  guideFacts: string[];
+  judgedAt: number;
+}
+
+/**
+ * 事件链 v2 —— 编排面板数据。
+ */
+export interface OrchestrationPanelState {
+  /** 本轮编排来源：candidate / guide_replan / final / fallback_final 等 */
+  planSource: string;
+  role: string;
+  roleType: string;
+  motive: string;
+  /** 本轮章节判定结果 */
+  outcome: string;
+  /** 仲裁原因：reuse_candidate / judge_guide / discard_stale_candidate 等 */
+  arbitrationReason: string;
+  /** 本轮是否真的产生了编排产出（false 时界面显示 idleReason 而不是空白） */
+  hasContent: boolean;
+  /**
+   * 是否为异常态。
+   *
+   * 正常情况下编排视图必然有内容（角色说话 / 交还用户 / 小游戏播报都算编排），
+   * 所以 hasContent=false 说明写入链路出了问题，界面要显式标红而不是中性提示。
+   */
+  abnormal?: boolean;
+  /**
+   * 是否为「老会话没有编排记录」的非异常态。
+   *
+   * 这类会话是 v2 上线前创建的，state 里根本没有 lastOrchestrationView 字段，
+   * 属于数据不适用，不是链路异常；做一次编排后就会自动补上。
+   */
+  legacy?: boolean;
+  /** 是否处于等待用户输入状态 */
+  waitingUser: boolean;
+  /** 无编排产出时的说明文案（异常态时是异常说明） */
+  idleReason: string;
+  updatedAt: number;
+}
+
+/**
+ * 事件链 v2 —— 记忆面板数据。
+ */
+export interface MemoryPanelState {
+  summary: string;
+  facts: string[];
+  /** 记忆游标：已整理到的消息 id */
+  lastMessageId: number;
+  /** 上次整理时间戳 */
+  updateTime: number;
+  /** 记忆整理是否还落后于最新消息（后台异步，可能为 true） */
+  pending: boolean;
+}
+
+/**
  * 故事运行信息接口的统一返回。
  *
  * 用途：
@@ -470,6 +597,14 @@ export interface StoryInfoResult {
   allEventStageProgress?: StageProgress[];
   /** 阶段2 debug:本轮编排激活的世界书条目（后端编排时写入 state.vars，storyInfo 读出返回） */
   activatedWorldBook?: { title: string; category: string; constant: boolean; content: string }[];
+  /** ★ 事件链 v2：「事件」tab 面板数据 */
+  eventChainPanel?: EventChainPanelState;
+  /** ★ 事件链 v2：「章节」tab 面板数据 */
+  chapterJudgePanel?: ChapterJudgePanelState;
+  /** ★ 事件链 v2：「编排」tab 面板数据 */
+  orchestrationPanel?: OrchestrationPanelState;
+  /** ★ 事件链 v2：「记忆」tab 面板数据 */
+  memoryPanel?: MemoryPanelState;
 }
 
 export interface AiTokenUsageLogItem {

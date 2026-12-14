@@ -4330,6 +4330,421 @@ textarea::-webkit-scrollbar-thumb {
   border-color: rgba(132, 175, 255, 0.85);
 }
 
+/* ============================================================
+ * ★ 事件链 v2：顶部【事件】按钮
+ * ============================================================ */
+
+.play-head__env-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: rgba(12, 21, 35, 0.55);
+  color: #f8fbff;
+  border: 1px solid rgba(214, 225, 240, 0.38);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+}
+
+.play-head__env-event svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.play-head__env-event:hover,
+.play-head__env-event:focus {
+  border-color: rgba(132, 175, 255, 0.85);
+}
+
+/* 展开态：按钮高亮，提示面板已打开 */
+.play-head__env-event--active {
+  background: rgba(132, 175, 255, 0.24);
+  border-color: rgba(132, 175, 255, 0.9);
+  color: #eaf2ff;
+}
+
+/* ============================================================
+ * ★ 事件链 v2：事件状态面板
+ * ------------------------------------------------------------
+ * 面板按 v2 原型要求：半透明、显示在顶部胶囊下一行、不遮挡正文。
+ * ============================================================ */
+
+.event-panel {
+  position: relative;
+  margin: 8px 12px 0;
+  padding: 8px 10px 10px;
+  background: rgba(9, 16, 27, 0.72);
+  border: 1px solid rgba(214, 225, 240, 0.22);
+  border-radius: 12px;
+  backdrop-filter: blur(8px);
+  color: rgba(247, 251, 255, 0.94);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.event-panel__tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(214, 225, 240, 0.16);
+}
+
+.event-panel__tab {
+  padding: 3px 10px;
+  background: transparent;
+  color: rgba(216, 230, 249, 0.7);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  outline: none;
+}
+
+.event-panel__tab:hover {
+  color: rgba(247, 251, 255, 0.95);
+}
+
+.event-panel__tab--active {
+  background: rgba(132, 175, 255, 0.2);
+  border-color: rgba(132, 175, 255, 0.7);
+  color: #eaf2ff;
+  font-weight: 600;
+}
+
+.event-panel__close {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  color: rgba(216, 230, 249, 0.7);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  outline: none;
+}
+
+.event-panel__close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.event-panel__close:hover {
+  color: #fff;
+  border-color: rgba(214, 225, 240, 0.4);
+}
+
+.event-panel__body {
+  padding-top: 8px;
+}
+
+/* 当前事件行 */
+.event-panel__current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+}
+
+.event-panel__current-flow {
+  padding: 1px 7px;
+  background: rgba(132, 175, 255, 0.2);
+  border-radius: 8px;
+  color: #cfe0ff;
+  font-size: 11px;
+  flex: none;
+}
+
+.event-panel__current-summary {
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 46%;
+}
+
+.event-panel__current-progress {
+  color: rgba(216, 230, 249, 0.72);
+  font-size: 11px;
+  flex: none;
+}
+
+.event-panel__link {
+  margin-left: auto;
+  padding: 1px 8px;
+  background: transparent;
+  color: rgba(160, 196, 255, 0.95);
+  border: 1px solid rgba(132, 175, 255, 0.45);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  outline: none;
+  flex: none;
+}
+
+.event-panel__link:hover {
+  background: rgba(132, 175, 255, 0.18);
+}
+
+/* 可滚动列表 + 置底按钮 */
+.event-panel__list-wrap {
+  position: relative;
+}
+
+.event-panel__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.event-panel__list--facts {
+  max-height: 96px;
+}
+
+.event-panel__item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(214, 225, 240, 0.12);
+}
+
+.event-panel__item:last-child {
+  border-bottom: none;
+}
+
+.event-panel__item--current {
+  background: rgba(132, 175, 255, 0.12);
+  border-radius: 6px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.event-panel__item--upcoming {
+  opacity: 0.66;
+}
+
+.event-panel__item-flow {
+  padding: 0 5px;
+  background: rgba(214, 225, 240, 0.12);
+  border-radius: 6px;
+  color: rgba(216, 230, 249, 0.78);
+  font-size: 10px;
+  flex: none;
+}
+
+.event-panel__item-summary {
+  color: rgba(247, 251, 255, 0.92);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 58%;
+}
+
+.event-panel__item--current .event-panel__item-summary {
+  color: #fff;
+  font-weight: 600;
+}
+
+.event-panel__item-status {
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+
+/* i 进行中 / s 已完成 / f 已失败 */
+.event-panel__item-status--i {
+  color: #ffd479;
+}
+
+.event-panel__item-status--s {
+  color: #7fe0a4;
+}
+
+.event-panel__item-status--f {
+  color: #ff8f8f;
+}
+
+.event-panel__item-facts {
+  width: 100%;
+  color: rgba(216, 230, 249, 0.66);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.event-panel__to-bottom {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: rgba(9, 16, 27, 0.88);
+  color: #dceaff;
+  border: 1px solid rgba(214, 225, 240, 0.34);
+  border-radius: 999px;
+  cursor: pointer;
+  outline: none;
+}
+
+.event-panel__to-bottom svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 章节 tab */
+.event-panel__section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: rgba(216, 230, 249, 0.82);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.event-panel__pending {
+  padding: 0 6px;
+  background: rgba(255, 212, 121, 0.18);
+  border-radius: 7px;
+  color: #ffd479;
+  font-size: 10px;
+}
+
+.event-panel__fact {
+  padding: 3px 0;
+  color: rgba(247, 251, 255, 0.9);
+}
+
+.event-panel__empty {
+  padding: 3px 0;
+  color: rgba(216, 230, 249, 0.5);
+}
+
+/* 自由模式 / 不适用场景的提示条 */
+.event-panel__notice {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 2px solid rgba(132, 175, 255, 0.7);
+  background: rgba(132, 175, 255, 0.1);
+  color: rgba(216, 230, 249, 0.86);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.event-panel__notice--muted {
+  border-left-color: rgba(216, 230, 249, 0.45);
+  background: rgba(216, 230, 249, 0.06);
+  color: rgba(216, 230, 249, 0.68);
+}
+
+/*
+ * 异常态：编排视图缺失属于链路异常，用警示色与中性提示区分开。
+ * 编排为空不是"本轮没轮到编排"，而是数据没写进来，必须能被一眼看见。
+ */
+.event-panel__notice--warning {
+  border-left-color: rgba(255, 176, 92, 0.9);
+  background: rgba(255, 176, 92, 0.12);
+  color: rgba(255, 205, 140, 0.95);
+}
+
+.event-panel__predict {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0;
+  align-items: baseline;
+}
+
+.event-panel__predict-label {
+  flex: none;
+  width: 52px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.event-panel__predict--failure .event-panel__predict-label {
+  color: #ff8f8f;
+}
+
+.event-panel__predict--success .event-panel__predict-label {
+  color: #7fe0a4;
+}
+
+.event-panel__predict--neutral .event-panel__predict-label {
+  color: #ffd479;
+}
+
+.event-panel__predict-text {
+  color: rgba(247, 251, 255, 0.9);
+}
+
+.event-panel__reason {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(214, 225, 240, 0.14);
+  color: rgba(216, 230, 249, 0.7);
+  font-size: 11px;
+}
+
+/* 编排 tab */
+.event-panel__kv {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  align-items: baseline;
+}
+
+.event-panel__kv-label {
+  flex: none;
+  width: 62px;
+  color: rgba(216, 230, 249, 0.72);
+  font-size: 11px;
+}
+
+.event-panel__kv-text {
+  color: rgba(247, 251, 255, 0.92);
+}
+
+/* 记忆 tab */
+.event-panel__memory-summary {
+  padding: 4px 0;
+  color: rgba(247, 251, 255, 0.9);
+}
+
 .play-head__actions {
   display: flex;
   gap: 8px;

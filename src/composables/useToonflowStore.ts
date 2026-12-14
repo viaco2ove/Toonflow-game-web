@@ -8,20 +8,24 @@ import {
   AppTab,
   ChapterExtra,
   ChapterItem,
+  ChapterJudgePanelState,
   createDefaultNarratorRole,
   createDefaultPlayerRole,
   createEmptyChapter,
   DebugNarrativePlan,
   DebugOrchestrationResult,
   DebugStepResult,
+  EventChainPanelState,
   ImportableRoleListResult,
   ImportWorldRoleResult,
   LocalAvatarMattingStatus,
+  MemoryPanelState,
   MessageItem,
   ModelConfigItem,
   ModelConfigPayload,
   ModelGroupItem,
   ModelTestResult,
+  OrchestrationPanelState,
   ProjectItem,
   PromptItem,
   RoleAvatarTaskResult,
@@ -1151,6 +1155,16 @@ function createToonflowStore() {
     sessionLastStallDetectedAt: 0 as number,
     sessionContinueNarrativeClickedAt: 0 as number,
     sessionOrchestrationException: false as boolean,
+    // ★ 事件链 v2：事件状态面板
+    //   - eventPanelOpen: 面板是否展开（点击顶部【事件】按钮切换）
+    //   - eventPanelTab: 当前选中的 tab（事件 / 章节 / 编排 / 记忆）
+    //   - 四块面板数据由 storyInfo 顺带刷新，不新增独立轮询
+    eventPanelOpen: false as boolean,
+    eventPanelTab: "event" as "event" | "chapter" | "orchestration" | "memory",
+    eventChainPanel: null as EventChainPanelState | null,
+    chapterJudgePanel: null as ChapterJudgePanelState | null,
+    orchestrationPanel: null as OrchestrationPanelState | null,
+    memoryPanel: null as MemoryPanelState | null,
   });
   let runtimeRetryTask: RuntimeRetryTask | null = null;
   let runtimeRetrySeed = 0;
@@ -2752,6 +2766,20 @@ function createToonflowStore() {
     };
     // ★ 阶段2 debug:从 storyInfo 同步本轮激活的世界书条目（后端编排时写入 state.vars，storyInfo 读出返回）
     state.activatedWorldBook = Array.isArray(result.activatedWorldBook) ? result.activatedWorldBook : [];
+    // ★ 事件链 v2：同步事件状态面板的四块数据。
+    //   面板数据随 storyInfo 一起回来，不新增独立轮询，避免额外请求压力。
+    if (result.eventChainPanel) {
+      state.eventChainPanel = result.eventChainPanel;
+    }
+    if (result.chapterJudgePanel) {
+      state.chapterJudgePanel = result.chapterJudgePanel;
+    }
+    if (result.orchestrationPanel) {
+      state.orchestrationPanel = result.orchestrationPanel;
+    }
+    if (result.memoryPanel) {
+      state.memoryPanel = result.memoryPanel;
+    }
     // 从 storyInfo 提取小游戏配置（语音等待时间等）
     // 后端返回 audioProxyMinSec，默认3秒
     const miniGameAudioProxyMinSec = Number(result.miniGameConfig?.audioProxyMinSec || 3);
@@ -2794,6 +2822,61 @@ function createToonflowStore() {
     const result = await api.storyInfo({ sessionId });
     applySessionStoryInfoResult(result);
     return result;
+  }
+
+  /**
+   * ★ 事件链 v2：切换事件状态面板的展开/收起。
+   *
+   * 用途：
+   * - 顶部【事件】按钮的点击处理；
+   * - 展开时会立刻刷新一次面板数据，保证打开瞬间看到的是最新结论。
+   */
+  function toggleEventPanel() {
+    state.eventPanelOpen = !state.eventPanelOpen;
+    if (state.eventPanelOpen) {
+      void refreshSessionStoryInfo().catch(() => null);
+    }
+  }
+
+  /**
+   * ★ 事件链 v2：切换事件状态面板的 tab（事件 / 章节 / 编排 / 记忆）。
+   *
+   * @param tab 目标 tab
+   */
+  function setEventPanelTab(tab: "event" | "chapter" | "orchestration" | "memory") {
+    state.eventPanelTab = tab;
+    if (state.eventPanelOpen) {
+      void refreshSessionStoryInfo().catch(() => null);
+    }
+  }
+
+  /**
+   * ★ 事件链 v2：单独刷新某一块面板数据（走独立的只读接口）。
+   *
+   * 用途：
+   * - 事件链 v2 把四块面板数据拆成独立只读接口，这里按需单拉，
+   *   不必为了看章节判定而重新拉整个 storyInfo；
+   * - 三个接口都是只读的，可以与主链并发调用，不会互相抢写。
+   *
+   * @param target 要刷新的面板
+   */
+  async function refreshEventPanelSnapshot(
+    target: "event" | "chapter" | "memory",
+  ): Promise<void> {
+    const sessionId = String(state.currentSessionId || "").trim();
+    if (!sessionId) return;
+    try {
+      if (target === "event") {
+        state.eventChainPanel = await api.storyEventProgress(sessionId);
+      } else if (target === "chapter") {
+        state.chapterJudgePanel = await api.storyChapter(sessionId);
+      } else {
+        state.memoryPanel = await api.storyMemory(sessionId);
+      }
+    } catch (err) {
+      // 面板数据刷新失败不应该影响主流程，只记日志
+      WebDebugLogUtil.log("[eventPanel] 面板刷新失败", { target, error: String(err) });
+    }
   }
 
   function applySessionOrchestrationResult(result: SessionOrchestrationResult) {
@@ -8466,6 +8549,10 @@ function createToonflowStore() {
     syncDebugChapter,
     sendMessage,
     interruptSpeech,
+    // ★ 事件链 v2：事件状态面板
+    toggleEventPanel,
+    setEventPanelTab,
+    refreshEventPanelSnapshot,
     fetchPlayTips,
     alignSessionWithAi,
     fetchOrchestrateOptions,

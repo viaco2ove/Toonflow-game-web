@@ -3272,6 +3272,118 @@ const runtimeDebugNextRoleLabel = computed(() => {
   // 这里继续展示具体角色名，只会把旧缓存误显示成"下一位纳兰嫣然"。
   return "剧情继续";
 });
+
+/* ============================================================
+ * ★ 事件链 v2：事件状态面板
+ * ------------------------------------------------------------
+ * 面板数据全部来自 store.state（后端 storyInfo 顺带返回），前端只做展示与换算：
+ * - 三态 i/s/f 由后端统一算好（displayStatus），前端不再自行判断 eventStatus；
+ * - 「剧情 / 自由」标识由 flowType 换算（free_runtime → 自由）；
+ * - 事件链窗口由后端保证「当前事件为倒数第 3 条，倒数 4、5 为将要发生的事件」。
+ * ============================================================ */
+
+/** 面板 tab 定义（顺序即展示顺序） */
+const EVENT_PANEL_TABS = [
+  { key: "event", label: "事件" },
+  { key: "chapter", label: "章节" },
+  { key: "orchestration", label: "编排" },
+  { key: "memory", label: "记忆" },
+] as const;
+
+/** 事件链列表的 DOM 引用，用于"置底"滚动 */
+const eventPanelListRef = ref<HTMLElement | null>(null);
+
+/** 事件 tab 的窗口条目 */
+const eventPanelWindowItems = computed(() => store.state.eventChainPanel?.window || []);
+
+/** 事件 tab：当前事件摘要 */
+const eventPanelCurrentSummary = computed(() => {
+  const current = store.state.eventChainPanel?.current;
+  return current?.summary || "暂无当前事件";
+});
+
+/** 事件 tab：当前事件的「剧情 / 自由」标识 */
+const eventPanelCurrentFlowLabel = computed(() => {
+  const current = store.state.eventChainPanel?.current;
+  return current ? eventPanelFlowLabel(current.flowType) : "剧情";
+});
+
+/** 事件 tab：进度文案，形如 3/5 */
+const eventPanelProgressText = computed(() => {
+  const progress = store.state.eventChainPanel?.progress;
+  if (!progress || !progress.total) return "";
+  return `${progress.current}/${progress.total}`;
+});
+
+/** 章节 tab：面板数据 */
+const eventPanelChapterPanel = computed(() => store.state.chapterJudgePanel || null);
+
+/** 事件 tab：是否处于自由模式 */
+const eventPanelIsFreeMode = computed(() => store.state.eventChainPanel?.isFreeMode === true);
+
+/** 事件 tab：自由模式下由编排 AI 持续产生的事实 */
+const eventPanelFreeModeFacts = computed(() => store.state.eventChainPanel?.freeModeFacts || []);
+
+/**
+ * 章节 tab：自由模式下的说明文案。
+ *
+ * 自由模式不调用章节判定（章节没有结束条件），因此没有成功/失败/缓和预测。
+ */
+const eventPanelChapterNotApplicableText = computed(() => {
+  const panel = eventPanelChapterPanel.value;
+  if (!panel?.notApplicable) return "";
+  return panel.notApplicableReason || "自由模式不进行章节判定";
+});
+
+/** 章节 tab：已发生的事实（最多 3 条） */
+const eventPanelChapterFacts = computed(() => eventPanelChapterPanel.value?.facts || []);
+
+/** 编排 tab：面板数据 */
+const eventPanelOrchestrationPanel = computed(() => store.state.orchestrationPanel || null);
+
+/** 编排 tab：仲裁分支的可读文案 */
+const eventPanelArbitrationLabel = computed(() => {
+  const reason = scalarText(eventPanelOrchestrationPanel.value?.arbitrationReason);
+  const labelMap: Record<string, string> = {
+    reuse_candidate: "复用候选编排",
+    judge_guide: "章节需引导，丢弃候选后重跑",
+    judge_success: "章节成功，丢弃候选",
+    judge_failed: "章节失败，丢弃候选",
+    judge_continue_requires_guide: "结束条件检查中，重跑编排",
+    candidate_event_index_behind_state: "候选事件落后，重跑编排",
+    candidate_failed: "候选失败，回退编排",
+  };
+  return reason ? labelMap[reason] || reason : "暂无";
+});
+
+/** 记忆 tab：面板数据 */
+const eventPanelMemoryPanel = computed(() => store.state.memoryPanel || null);
+
+/** 记忆 tab：记忆事实列表 */
+const eventPanelMemoryFacts = computed(() => eventPanelMemoryPanel.value?.facts || []);
+
+/**
+ * 把运行态 flowType 换算成面板上的「剧情 / 自由」标识。
+ *
+ * @param flowType 后端返回的流程类型
+ */
+function eventPanelFlowLabel(flowType: string): string {
+  return scalarText(flowType) === "free_runtime" ? "自由" : "剧情";
+}
+
+/**
+ * 把事件链列表滚动到底部（最新事件）。
+ *
+ * 用途：
+ * - 事件链 v2 要求展开面板提供"置底按钮"，方便直接跳到当前事件；
+ * - 用 scrollTop 直接置底，不做平滑动画，避免打断阅读节奏。
+ */
+function scrollEventPanelToBottom() {
+  const el = eventPanelListRef.value;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+}
+
 const runtimeDebugStatusLabel = computed(() => {
   const status = currentRuntimeInputStatus.value || scalarText(latestRuntimeChatTrace.value?.currentStatus);
   if (!status && canPlayerSpeak.value) return "等待用户";
@@ -5227,6 +5339,19 @@ onBeforeUnmount(() => {
                 <option value="晴">晴</option><option value="多云">多云</option><option value="阴">阴</option>
                 <option value="雨">雨</option><option value="雾">雾</option>
               </select>
+              <!-- ★ 事件链 v2：事件状态面板开关 -->
+              <button
+                type="button"
+                class="play-head__env-event"
+                :class="{ 'play-head__env-event--active': store.state.eventPanelOpen }"
+                :aria-label="store.state.eventPanelOpen ? '收起事件面板' : '展开事件面板'"
+                @click="store.toggleEventPanel()"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 6h16M4 12h10M4 18h7"></path>
+                </svg>
+                <span>事件</span>
+              </button>
             </div>
           </div>
         </div>
@@ -5245,6 +5370,175 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </header>
+
+      <!-- ★ 事件链 v2：事件状态面板（半透明，四个 tab） -->
+      <section v-if="store.state.eventPanelOpen" class="event-panel">
+        <nav class="event-panel__tabs">
+          <button
+            v-for="tab in EVENT_PANEL_TABS"
+            :key="tab.key"
+            type="button"
+            class="event-panel__tab"
+            :class="{ 'event-panel__tab--active': store.state.eventPanelTab === tab.key }"
+            @click="store.setEventPanelTab(tab.key)"
+          >
+            {{ tab.label }}
+          </button>
+          <button type="button" class="event-panel__close" aria-label="收起事件面板" @click="store.toggleEventPanel()">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18"></path>
+            </svg>
+          </button>
+        </nav>
+
+        <!-- 事件 tab -->
+        <div v-if="store.state.eventPanelTab === 'event'" class="event-panel__body">
+          <div class="event-panel__current">
+            <span class="event-panel__current-flow">{{ eventPanelCurrentFlowLabel }}</span>
+            <span class="event-panel__current-summary">{{ eventPanelCurrentSummary }}</span>
+            <span v-if="eventPanelProgressText" class="event-panel__current-progress">{{ eventPanelProgressText }}</span>
+            <button type="button" class="event-panel__link" @click="store.setEventPanelTab('chapter')">章节判定</button>
+          </div>
+          <!-- ★ 自由模式提示：自由模式不调用章节判定与事件进度判定，事件由编排 AI 推进 -->
+          <div v-if="eventPanelIsFreeMode" class="event-panel__notice">
+            自由模式：不进行章节判定与事件进度判定，事件由角色编排持续推进，下方事实由编排结果累积产生。
+          </div>
+          <!-- ★ 自由模式事实流：编排 AI 每轮写入的事实 -->
+          <div v-if="eventPanelIsFreeMode && eventPanelFreeModeFacts.length" class="event-panel__section-title">
+            已累积事实
+          </div>
+          <div v-if="eventPanelIsFreeMode && eventPanelFreeModeFacts.length" class="event-panel__list-wrap">
+            <ul class="event-panel__list event-panel__list--facts">
+              <li v-for="(fact, index) in eventPanelFreeModeFacts" :key="`free-fact-${index}`" class="event-panel__fact">
+                {{ fact }}
+              </li>
+            </ul>
+          </div>
+          <div class="event-panel__list-wrap">
+            <ul ref="eventPanelListRef" class="event-panel__list">
+              <li
+                v-for="item in eventPanelWindowItems"
+                :key="`${item.index}-${item.summary}`"
+                class="event-panel__item"
+                :class="{
+                  'event-panel__item--current': item.isCurrent,
+                  'event-panel__item--upcoming': item.isUpcoming,
+                }"
+              >
+                <span class="event-panel__item-flow">{{ eventPanelFlowLabel(item.flowType) }}</span>
+                <span class="event-panel__item-summary">{{ item.summary || "（未命名事件）" }}</span>
+                <span class="event-panel__item-status" :class="`event-panel__item-status--${item.displayStatus}`">
+                  {{ item.displayStatus }}
+                </span>
+                <span v-if="item.facts.length" class="event-panel__item-facts">
+                  事实：{{ item.facts.join("；") }}
+                </span>
+              </li>
+            </ul>
+            <button
+              v-if="eventPanelWindowItems.length > 3"
+              type="button"
+              class="event-panel__to-bottom"
+              aria-label="滚动到最新事件"
+              @click="scrollEventPanelToBottom()"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14M6 13l6 6 6-6"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- 章节 tab -->
+        <div v-else-if="store.state.eventPanelTab === 'chapter'" class="event-panel__body">
+          <!-- ★ 自由模式：章节判定不适用 -->
+          <div v-if="eventPanelChapterPanel?.notApplicable" class="event-panel__notice event-panel__notice--muted">
+            {{ eventPanelChapterNotApplicableText }}
+          </div>
+          <template v-else>
+            <div class="event-panel__section-title">发生了什么事实</div>
+            <div class="event-panel__list-wrap">
+              <ul class="event-panel__list event-panel__list--facts">
+                <li v-for="(fact, index) in eventPanelChapterFacts" :key="`fact-${index}`" class="event-panel__fact">
+                  {{ fact }}
+                </li>
+                <li v-if="!eventPanelChapterFacts.length" class="event-panel__empty">尚未判定</li>
+              </ul>
+            </div>
+            <div class="event-panel__predict event-panel__predict--failure">
+              <span class="event-panel__predict-label">失败预测</span>
+              <span class="event-panel__predict-text">{{ eventPanelChapterPanel?.failurePrediction || "暂无" }}</span>
+            </div>
+            <div class="event-panel__predict event-panel__predict--success">
+              <span class="event-panel__predict-label">成功预测</span>
+              <span class="event-panel__predict-text">{{ eventPanelChapterPanel?.successPrediction || "暂无" }}</span>
+            </div>
+            <div class="event-panel__predict event-panel__predict--neutral">
+              <span class="event-panel__predict-label">缓和预测</span>
+              <span class="event-panel__predict-text">{{ eventPanelChapterPanel?.neutralPrediction || "暂无" }}</span>
+            </div>
+            <div v-if="eventPanelChapterPanel?.reason" class="event-panel__reason">
+              判定：{{ eventPanelChapterPanel.reason }}
+            </div>
+          </template>
+        </div>
+
+        <!-- 编排 tab -->
+        <div v-else-if="store.state.eventPanelTab === 'orchestration'" class="event-panel__body">
+          <!--
+            ★ 编排视图为空分两种，要区别对待：
+            1) abnormal=true  → 写入链路把真实编排清空了，是异常，用警示样式标红；
+            2) legacy=true    → 老会话压根没有 lastOrchestrationView 字段（数据不适用），
+                                做一次编排后会自动补上，用中性提示即可，别吓人。
+            正常情况必然有内容：角色说话、交还用户、小游戏播报都算编排。
+          -->
+          <div
+            v-if="eventPanelOrchestrationPanel && !eventPanelOrchestrationPanel.hasContent"
+            class="event-panel__notice"
+            :class="eventPanelOrchestrationPanel.abnormal
+              ? 'event-panel__notice--warning'
+              : 'event-panel__notice--muted'"
+          >
+            {{ eventPanelOrchestrationPanel.idleReason
+              || (eventPanelOrchestrationPanel.abnormal ? "异常：没有记录到编排信息" : "该会话尚无编排记录") }}
+          </div>
+          <template v-else>
+            <div class="event-panel__kv">
+              <span class="event-panel__kv-label">发言人</span>
+              <span class="event-panel__kv-text">{{ eventPanelOrchestrationPanel?.role || "暂无" }}</span>
+            </div>
+            <div class="event-panel__kv">
+              <span class="event-panel__kv-label">动机</span>
+              <span class="event-panel__kv-text">{{ eventPanelOrchestrationPanel?.motive || "暂无" }}</span>
+            </div>
+            <div class="event-panel__kv">
+              <span class="event-panel__kv-label">章节判定</span>
+              <span class="event-panel__kv-text">{{ eventPanelOrchestrationPanel?.outcome || "暂无" }}</span>
+            </div>
+            <div class="event-panel__kv">
+              <span class="event-panel__kv-label">仲裁分支</span>
+              <span class="event-panel__kv-text">{{ eventPanelArbitrationLabel }}</span>
+            </div>
+          </template>
+        </div>
+
+        <!-- 记忆 tab -->
+        <div v-else class="event-panel__body">
+          <div class="event-panel__section-title">
+            记忆摘要
+            <span v-if="eventPanelMemoryPanel?.pending" class="event-panel__pending">整理中</span>
+          </div>
+          <div class="event-panel__memory-summary">
+            {{ eventPanelMemoryPanel?.summary || "暂无记忆摘要" }}
+          </div>
+          <ul class="event-panel__list event-panel__list--facts">
+            <li v-for="(fact, index) in eventPanelMemoryFacts" :key="`memory-${index}`" class="event-panel__fact">
+              {{ fact }}
+            </li>
+            <li v-if="!eventPanelMemoryFacts.length" class="event-panel__empty">暂无记忆事实</li>
+          </ul>
+        </div>
+      </section>
 
       <div class="play-ai-mark">AI</div>
       <div v-if="playMode === 'history'" class="play-mode-badge">{{ isSessionPlaybackMode ? "剧情回放" : "历史模式" }}</div>

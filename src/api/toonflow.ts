@@ -7,20 +7,24 @@ import type {
   AiTokenUsageStatsItem,
   ApplyModelGroupResult,
   ChapterItem,
+  ChapterJudgePanelState,
   DebugInitResult,
   DebugRevisitResult,
   DebugNarrativePlan,
   DebugOrchestrationResult,
   DebugStepResult,
+  EventChainPanelState,
   GeneratedImageResult,
   ImportableRoleListResult,
   ImportWorldRoleResult,
   InitChapterResult,
   LocalAvatarMattingStatus,
   MessageItem,
+  MemoryPanelState,
   ModelConfigItem,
   ModelConfigPayload,
   ModelGroupItem,
+  OrchestrationPanelState,
   ProjectItem,
   PromptItem,
   RoleAvatarTaskResult,
@@ -764,6 +768,48 @@ export class ToonflowApi {
    */
   storyInfo(payload: Record<string, unknown>) {
     return this.post<StoryInfoResult>("/game/storyInfo", payload);
+  }
+
+  /**
+   * ★ 事件链 v2：读取事件进度快照（只读，不触发 AI）。
+   *
+   * 用途：
+   * - 前端「事件」tab 展开后显示 5 行事件链（当前事件为倒数第 3 条）；
+   * - 后端只从 state 推导结果，事件判定本身仍由主链触发，不会重复消耗 AI。
+   */
+  storyEventProgress(sessionId: string) {
+    return this.post<EventChainPanelState & { generatedAt: number }>(
+      "/game/storyEventProgress",
+      { sessionId },
+    );
+  }
+
+  /**
+   * ★ 事件链 v2：读取章节判定快照（只读，不触发 AI）。
+   *
+   * 用途：
+   * - 前端「章节」tab 显示已发生的事实 + 失败/成功/缓和三种预测；
+   * - 章节判定本身仍由主链的并发仲裁触发，本接口只暴露已算好的结论。
+   */
+  storyChapter(sessionId: string) {
+    return this.post<ChapterJudgePanelState & { sessionStatus?: string; generatedAt: number }>(
+      "/game/storyChapter",
+      { sessionId },
+    );
+  }
+
+  /**
+   * ★ 事件链 v2：读取记忆快照（只读，不触发 AI）。
+   *
+   * 用途：
+   * - 前端「记忆」tab 显示记忆摘要、事实与整理进度；
+   * - pending 标记用于提示"这一轮记忆还在后台整理中"。
+   */
+  storyMemory(sessionId: string) {
+    return this.post<MemoryPanelState & { generatedAt: number }>(
+      "/game/storyMemory",
+      { sessionId },
+    );
   }
 
   async streamDebugLines(
