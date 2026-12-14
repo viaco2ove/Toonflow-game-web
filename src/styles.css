@@ -4381,8 +4381,8 @@ textarea::-webkit-scrollbar-thumb {
 
 .event-panel {
   position: relative;
-  margin: 8px 12px 0;
-  padding: 8px 10px 10px;
+  margin: 1px 4px 0;
+  padding: 3px 4px 3px;
   background: rgba(9, 16, 27, 0.17);
   border: 1px solid rgba(214, 225, 240, 0.17);
   border-radius: 12px;
@@ -4682,7 +4682,7 @@ textarea::-webkit-scrollbar-thumb {
 }
 .event-panel__list--facts li{
   line-height: 1;
-  color: #b19595;
+  color: rgb(204 170 170 / 76%);
   position: relative;
   padding-left: 10px;
 }
@@ -4896,8 +4896,8 @@ textarea::-webkit-scrollbar-thumb {
   margin-top: 1px;
   padding-top: 1px;
   border-top: 1px dashed rgba(214, 225, 240, 0.14);
-  color: rgba(216, 230, 249, 0.7);
-  font-size: 6px;
+  color: rgba(230, 195, 220, 0.7);
+  font-size: 8px;
 }
 
 /* 编排 tab */
