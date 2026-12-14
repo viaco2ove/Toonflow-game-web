@@ -4406,7 +4406,7 @@ textarea::-webkit-scrollbar-thumb {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-bottom: 6px;
+  padding-bottom: 2px;
   border-bottom: 1px solid rgba(214, 225, 240, 0.16);
 }
 
@@ -4575,7 +4575,7 @@ textarea::-webkit-scrollbar-thumb {
 }
 
 .event-panel__body {
-  padding-top: 8px;
+  padding-top: 3px;
 }
 
 /* 当前事件行 */
@@ -4584,7 +4584,8 @@ textarea::-webkit-scrollbar-thumb {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding-bottom: 6px;
+  padding-bottom: 2px;
+  line-height: 1.1;
 }
 
 /* 「当前事件」标签 */
