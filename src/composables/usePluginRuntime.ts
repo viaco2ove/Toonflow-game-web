@@ -49,6 +49,17 @@ export interface ResolvedPluginMinigame {
   fullscreen: boolean;
   /** ★ P2：交互形态（realtime / turn-based），由 manifest.contributes.minigame.interaction 决定 */
   interaction: string;
+  /**
+   * ★ 通用能力（2026-12-13）：插件的**动作协议声明**（原样透传 manifest）。
+   *   - immediateActions：即时类动作 → 宿主直发不排队
+   *   - slowActions：慢动作 → 宿主排队保序 / 后端走独立慢锁
+   *   宿主不认识任何插件业务 action 名，只按这里的类别分流。
+   */
+  protocol?: {
+    immediateActions?: string[];
+    slowActions?: string[];
+    [key: string]: unknown;
+  };
   item: PluginListItem;
 }
 
@@ -159,6 +170,10 @@ const minigameContributes = computed<ResolvedPluginMinigame[]>(() => {
       fullscreen: Boolean(m.fullscreen),
       // ★ P2 协议分流：manifest 声明 interaction，默认 realtime（保持既有行为不变）
       interaction: String(m.interaction || "realtime"),
+      // ★ 通用能力（2026-12-13）：动作协议声明原样透传（immediateActions / slowActions）
+      protocol: (m as any).protocol && typeof (m as any).protocol === "object"
+        ? (m as any).protocol
+        : undefined,
       item: p,
     });
   }

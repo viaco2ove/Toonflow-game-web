@@ -1570,11 +1570,65 @@ const PLUGIN_TICK_FAIL_LIMIT = 5;
 //   （WiFi RTT 100ms+ / 服务器偶发秒级阻塞）下浏览器 6 连接全被 tick 占满，
 //   技能/物品点击（同一通道）排队 10s+ →「技能放不出来」、pluginData 全线超时。
 //   现在：① 帧 tick（action==="tick"）在途时直接丢弃——状态由下一个 tick 带上，
-//   不丢信息；② 玩家动作（skill/attack/item/goto_enemy/sys_*）永不丢弃，
-//   排入队列在在途请求完成后立即发出（保序）。
+//   不丢信息；② 玩家动作永不丢弃，排入队列在在途请求完成后立即发出（保序）。
+//   ★ 2026-12-13：哪些动作属「即时类」由插件 manifest 声明（见 pluginImmediateActions）。
 let pluginTickInFlight = false;
 const pluginActionQueue: Array<{ action: string; params: Record<string, unknown> }> = [];
-const PLUGIN_ACTION_QUEUE_MAX = 8;
+/**
+ * ★ 2026-12-14：保序队列上限 8 → 32，且**满时不再丢弃玩家动作**。
+ *   原行为：队列满 → shift() 丢最旧 → 丢掉的可能是玩家刚点的「召唤 / 接受任务 / 购买」，
+ *   表现为「点了没反应」（用户 2026-12-14 实测：组队的角色点召唤不成功）。
+ *   新行为：队列满 → 直接并发发出（不再丢）。
+ *   为什么可以直接发：后端对同一会话的动作有**会话锁**串行执行，
+ *   并发到达的顺序由锁的排队顺序决定；同会话内两条有顺序依赖的写命令极少见，
+ *   且「丢动作」比「顺序轻微变化」严重得多（前者玩家永远看不到结果）。
+ */
+const PLUGIN_ACTION_QUEUE_MAX = 32;
+
+/**
+ * ★ 通用能力（2026-12-13）：**「即时动作」由插件自己声明**，宿主不硬编码任何插件业务 action 名。
+ *
+ *   插件在 manifest 里声明动作的协议类别：
+ *     contributes.minigame.protocol.immediateActions —— 即时类（纯表现/输入，必须当帧响应）
+ *     contributes.minigame.protocol.slowActions      —— 慢动作（LLM/生图等耗时命令）
+ *
+ *   宿主的通用规则（对所有插件一致，不含任何业务语义）：
+ *     · immediateActions 命中的 action → 直发，不进保序队列（慢请求在途时也能立即执行）
+ *     · 其余 action → 进队列保序（慢请求在途时排队，避免并发写互相覆盖）
+ *     · 插件未声明 protocol → 全部按「保序队列」处理（保守，等价于旧行为）
+ *
+ *   为什么由插件声明：宿主若硬编码 action 名单，等于把某个插件的业务语义塞进宿主，
+ *   每接一个新插件都要改宿主 —— 那是入侵，不是能力。
+ */
+const pluginImmediateActions = computed<Set<string>>(() => {
+  const proto = pluginMinigameView.value?.contribute?.protocol;
+  const list = Array.isArray(proto?.immediateActions) ? proto.immediateActions : [];
+  return new Set(list.map((x: any) => String(x)));
+});
+
+/**
+ * ★ 2026-12-13（批次4.3）：帧 tick 的 **latest-wins 覆写**（不再丢弃）。
+ *   此前在途时直接 return 丢弃本帧 → 慢请求期间世界停止推进
+ *   （特效挂着不回收、CD 不走、画面定格）。现在只记住「最新一帧参数」，
+ *   在途请求返回后立刻补发一帧。
+ */
+let pluginLatestTick: { action: string; params: Record<string, unknown> } | null = null;
+
+/** ★ 2026-12-13（批次4.5）：动作通道埋点（transport / queueDepth / waitMs / execMs）
+ *   用途：看清玩家实际在等谁（WS 还是 HTTP 回退、排队深度、等待时长）。 */
+const pluginActionMetrics: Array<Record<string, any>> = [];
+const PLUGIN_ACTION_METRICS_MAX = 200;
+/** 降级提示节流（30s 内不重复提示） */
+let pluginDegradeNoticeAt = 0;
+function recordPluginActionMetric(m: Record<string, any>): void {
+  try {
+    pluginActionMetrics.push(m);
+    if (pluginActionMetrics.length > PLUGIN_ACTION_METRICS_MAX) pluginActionMetrics.shift();
+    (window as any).__pluginActionMetrics = pluginActionMetrics;
+  } catch {
+    /* ignore */
+  }
+}
 
 // ★ v3.1（2026-11-14）实时全双工通道：WS 就绪时动作/位姿走 /plugin/realtime，
 //   状态由服务端 tick 循环推送；WS 未就绪/断线 → 自动走下方原 HTTP 路径（回退）。
@@ -1596,6 +1650,24 @@ function createRealtimeChannel(): PluginRealtimeChannel {
           response: String(response || ""),
         };
         pushPluginStateToIframe();
+      },
+      // ★ 2026-12-13（批次4.4）：通道状态变化 → 降级时提示玩家
+      //   （降级路径下动作会排队，不再让玩家误以为技能坏了）
+      onChannelChange: (s: string) => {
+        recordPluginActionMetric({ transport: "ws", channel: s });
+        WebDebugLogUtil.log("[aiGame][plugin] 实时通道状态", { channel: s });
+        if (s === "open" || s === "off") return;
+        if (pluginDegradeNoticeAt > 0 && Date.now() - pluginDegradeNoticeAt < 30000) return;
+        pluginDegradeNoticeAt = Date.now();
+        const frame = pluginIframeEl.value;
+        try {
+          frame?.contentWindow?.postMessage(
+            { type: "tf_plugin_notice", text: "实时通道已降级，操作可能略有延迟" },
+            "*",
+          );
+        } catch {
+          /* ignore */
+        }
       },
     },
   });
@@ -1635,18 +1707,42 @@ async function handlePluginTick(tick: { action: string; params: Record<string, u
       pluginRealtimeChannel.sendTickParams(tick.params);
     } else {
       pluginRealtimeChannel.sendAction(tick.action, tick.params);
+      recordPluginActionMetric({ transport: "ws", action: tick.action, queued: false, queueDepth: 0 });
     }
     return;
   }
-  // ★ 帧 tick 在途 → 丢弃本帧（弱网防堆积核心）
-  if (tick.action === "tick" && pluginTickInFlight) return;
-  // 玩家动作在途 → 排队（有上限，防极端点击风暴；超出丢最旧）
-  if (pluginTickInFlight) {
-    if (pluginActionQueue.length >= PLUGIN_ACTION_QUEUE_MAX) pluginActionQueue.shift();
+  // ★ 2026-12-13（批次4.3）：帧 tick 在途 → **不丢**，只记住最新一帧（latest-wins）
+  //   旧行为是直接 return 丢弃 → 慢请求期间世界停摆（特效挂着不消、CD 不走）。
+  if (tick.action === "tick" && pluginTickInFlight) {
+    pluginLatestTick = { action: tick.action, params: tick.params };
+    return;
+  }
+  // ★ 2026-12-13（批次4.2）：插件声明为「即时类」的动作**直发不排队**（类别由插件 manifest 声明，
+  //   宿主不硬编码任何插件业务 action 名）；其余动作在途时排队（有上限，防极端点击风暴；超出丢最旧）。
+  if (pluginTickInFlight && !pluginImmediateActions.value.has(tick.action)) {
+    // ★ 2026-12-14：队列满时**不再丢动作**，改为直接并发发出（后端会话锁保证串行执行）
+    if (pluginActionQueue.length >= PLUGIN_ACTION_QUEUE_MAX) {
+      recordPluginActionMetric({
+        transport: "http", action: tick.action, queued: false, queueFull: true, queueDepth: pluginActionQueue.length,
+      });
+      pluginTickInFlight = true;   // 并发直发也占一个在途位，避免同一瞬时挤爆连接
+      const _tq = Date.now();
+      void store.api.pluginTick({
+        sessionId, pluginId,
+        action: tick.action || "tick",
+        params: tick.params && typeof tick.params === "object" ? tick.params : {},
+      }).catch(() => { /* 忽略：与主通道同样的失败处理在主通道里 */ })
+        .finally(() => { pluginTickInFlight = false; recordPluginActionMetric({ transport: "http", action: tick.action, waitMs: Date.now() - _tq, queueFull: true }); });
+      return;
+    }
     pluginActionQueue.push({ action: tick.action, params: tick.params });
+    recordPluginActionMetric({
+      transport: "http", action: tick.action, queued: true, queueDepth: pluginActionQueue.length,
+    });
     return;
   }
   pluginTickInFlight = true;
+  const _t0 = Date.now();
   try {
     const res: any = await store.api.pluginTick({
       sessionId,
@@ -1697,6 +1793,19 @@ async function handlePluginTick(tick: { action: string; params: Record<string, u
     }
   } finally {
     pluginTickInFlight = false;
+    // ★ 2026-12-13（批次4.5）：通道埋点（transport / 等待时长 / 排队深度）
+    recordPluginActionMetric({
+      transport: "http",
+      action: tick.action || "tick",
+      waitMs: Date.now() - _t0,
+      queueDepth: pluginActionQueue.length,
+    });
+    // ★ 2026-12-13（批次4.3）：补发「最新一帧」帧 tick（latest-wins）
+    if (pluginLatestTick) {
+      const latest = pluginLatestTick;
+      pluginLatestTick = null;
+      void handlePluginTick(latest);
+    }
     // 在途完成：立即补发排队的玩家动作（帧 tick 丢弃）
     while (pluginActionQueue.length) {
       const next = pluginActionQueue.shift()!;
@@ -1820,12 +1929,23 @@ async function exitPluginMiniGame() {
   void submitMiniGameAction("#退出");
 }
 
-watch(
-  () => {
-    window.addEventListener("message", onPluginIframeMessage);
-  },
-  { immediate: true },
-);
+/**
+ * ★ 2026-12-13 修「watch 回调返回 undefined + immediate」：
+ *   原来用 `watch(() => { window.addEventListener("message", onPluginIframeMessage); }, { immediate: true })`
+ *   注册全局 message 监听，有两个问题：
+ *     ① getter 返回 undefined（addEventListener 的返回值）→ 没有任何响应式依赖，
+ *        watch 的「依赖变化后重跑」永远不会发生，等价于「immediate 时注册一次」；
+ *        用 watch 只是为了借 immediate 跑一次 —— 类型上还 overload 不匹配（TS2769）。
+ *     ② 只注册、从不注销 → 组件反复挂载会叠加多个同名监听器，
+ *        同一条 iframe 消息被处理多次（重复 push 状态 / 重复处理 action）。
+ *   改为标准生命周期钩子：挂载时注册、卸载时注销 —— 语义准确，且不再泄漏监听器。
+ */
+onMounted(() => {
+  window.addEventListener("message", onPluginIframeMessage);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("message", onPluginIframeMessage);
+});
 
 /**
  * postMessage 只能传可结构化克隆的数据。

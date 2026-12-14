@@ -715,6 +715,18 @@ export interface PluginMinigameContribute {
    * 插件端据此决定是否启动 tick 上报循环。
    */
   interaction?: "realtime" | "turn-based" | string;
+  /**
+   * ★ 动作协议声明（2026-12-13，通用能力）：
+   *   插件自己声明动作类别，宿主据此分流——**宿主不认识任何插件业务 action 名**。
+   *   - immediateActions：即时类（纯表现/输入，必须当帧响应）→ 宿主直发不排队
+   *   - slowActions：慢动作（LLM/生图等耗时命令）→ 宿主排队保序，后端走独立慢锁
+   *   插件未声明时，宿主按保守策略把 action 全部保序排队（等价旧行为）。
+   */
+  protocol?: {
+    immediateActions?: string[];
+    slowActions?: string[];
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }
 
