@@ -4383,16 +4383,26 @@ textarea::-webkit-scrollbar-thumb {
   position: relative;
   margin: 8px 12px 0;
   padding: 8px 10px 10px;
-  background: rgba(9, 16, 27, 0.72);
-  border: 1px solid rgba(214, 225, 240, 0.22);
+  background: rgba(9, 16, 27, 0.17);
+  border: 1px solid rgba(214, 225, 240, 0.17);
   border-radius: 12px;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(1px);
   color: rgba(247, 251, 255, 0.94);
   font-size: 12px;
   line-height: 1.55;
+  z-index: 9;
 }
 
-.event-panel__tabs {
+/*
+ * ★ 事件面板状态行（2026-12-14 改版）
+ *
+ * 原来这里放的是四个常驻标签页（事件/章节/编排/记忆），
+ * 改成"实时状态 + 面板切换按钮"：
+ * - 左半部分：一句话说明现在在干嘛，配一个转动的圈表示正在干活；
+ * - 右半部分：【切换面板】下拉按钮（默认事件面板）+ 收起按钮。
+ */
+.event-panel__statusbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -4400,33 +4410,145 @@ textarea::-webkit-scrollbar-thumb {
   border-bottom: 1px solid rgba(214, 225, 240, 0.16);
 }
 
-.event-panel__tab {
-  padding: 3px 10px;
-  background: transparent;
-  color: rgba(216, 230, 249, 0.7);
-  border: 1px solid transparent;
-  border-radius: 9px;
-  font: inherit;
+/* 「状态」标签：明确告诉用户这一行是运行状态 */
+.event-panel__status-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: rgba(216, 230, 249, 0.75);
+  flex: none;
+}
+
+.event-panel__status-label::after {
+  content: "：";
+}
+
+/*
+ * 状态圈：代表"正在工作中"。
+ * 空闲时是一个淡色圆环，busy 时转起来（并加亮描边）。
+ */
+.event-panel__status-spinner {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border-radius: 999px;
+  border: 1.5px solid rgba(214, 225, 240, 0.24);
+  border-top-color: rgba(214, 225, 240, 0.5);
+  box-sizing: border-box;
+}
+
+.event-panel__status-spinner--busy {
+  border-top-color: #ffd84a;
+  border-right-color: rgba(255, 216, 74, 0.45);
+  animation: event-panel-status-spin 0.9s linear infinite;
+}
+
+@keyframes event-panel-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 状态文案：会随运行阶段变化 */
+.event-panel__status-text {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
+  font-weight: 600;
+  color: #eaf2ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 面板切换下拉 */
+.event-panel__switcher {
+  position: relative;
+  flex: none;
+}
+
+.event-panel__switcher-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  background: rgba(132, 175, 255, 0.12);
+  border: 1px solid rgba(132, 175, 255, 0.32);
+  border-radius: 9px;
+  color: rgba(216, 230, 249, 0.86);
+  font: inherit;
+  font-size: 11px;
   cursor: pointer;
   outline: none;
 }
 
-.event-panel__tab:hover {
-  color: rgba(247, 251, 255, 0.95);
+.event-panel__switcher-btn:hover {
+  background: rgba(132, 175, 255, 0.22);
+  color: #eaf2ff;
 }
 
-.event-panel__tab--active {
-  background: rgba(132, 175, 255, 0.2);
-  border-color: rgba(132, 175, 255, 0.7);
+/* 按钮上的当前面板名 */
+.event-panel__switcher-btn-value {
+  font-weight: 700;
+  color: #eaf2ff;
+}
+
+.event-panel__switcher-caret {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 下拉菜单 */
+.event-panel__switcher-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  min-width: 78px;
+  padding: 3px;
+  background: rgba(14, 22, 36, 0.96);
+  border: 1px solid rgba(214, 225, 240, 0.24);
+  border-radius: 10px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+}
+
+.event-panel__switcher-item {
+  padding: 4px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: rgba(216, 230, 249, 0.78);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+.event-panel__switcher-item:hover {
+  background: rgba(132, 175, 255, 0.18);
+  color: #fff;
+}
+
+.event-panel__switcher-item--active {
+  background: rgba(132, 175, 255, 0.26);
+  border-color: rgba(132, 175, 255, 0.55);
   color: #eaf2ff;
   font-weight: 600;
 }
 
 .event-panel__close {
-  margin-left: auto;
+  margin-left: 0;
   width: 22px;
   height: 22px;
+  flex: none;
   display: grid;
   place-items: center;
   padding: 0;
@@ -4465,6 +4587,14 @@ textarea::-webkit-scrollbar-thumb {
   padding-bottom: 6px;
 }
 
+/* 「当前事件」标签 */
+.event-panel__current-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(216, 230, 249, 0.85);
+  flex: none;
+}
+
 .event-panel__current-flow {
   padding: 1px 7px;
   background: rgba(132, 175, 255, 0.2);
@@ -4480,13 +4610,38 @@ textarea::-webkit-scrollbar-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 46%;
+  max-width: 68%;
 }
 
+/* 事件进度：进度条 + 计数 */
 .event-panel__current-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: rgba(216, 230, 249, 0.72);
   font-size: 11px;
   flex: none;
+}
+
+.event-panel__progress {
+  display: inline-block;
+  width: 54px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(214, 225, 240, 0.2);
+  overflow: hidden;
+}
+
+.event-panel__progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(132, 175, 255, 0.95), rgba(127, 224, 164, 0.95));
+  transition: width 0.25s ease;
+}
+
+.event-panel__progress-text {
+  font-variant-numeric: tabular-nums;
 }
 
 .event-panel__link {
@@ -4522,9 +4677,26 @@ textarea::-webkit-scrollbar-thumb {
 }
 
 .event-panel__list--facts {
-  max-height: 96px;
+  max-height: 44px;
+  font-size: 8px;
 }
-
+.event-panel__list--facts li{
+  line-height: 1;
+  color: #b19595;
+  position: relative;
+  padding-left: 10px;
+}
+.event-panel__list--facts li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  background: #d89855; /* 图案颜色 */
+  border-radius: 2px; /* 圆点；改成 2px 就是小方块 */
+}
 .event-panel__item {
   display: flex;
   align-items: baseline;
@@ -4563,7 +4735,7 @@ textarea::-webkit-scrollbar-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 58%;
+  max-width: 80%;
 }
 
 .event-panel__item--current .event-panel__item-summary {
@@ -4590,13 +4762,20 @@ textarea::-webkit-scrollbar-thumb {
   color: #ff8f8f;
 }
 
+/* u 待发生：倒数 4、5 条尚未开始的事件 */
+.event-panel__item-status--u {
+  color: rgba(216, 230, 249, 0.75);
+}
+
 .event-panel__item-facts {
   width: 100%;
   color: rgba(216, 230, 249, 0.66);
   font-size: 11px;
+  /* 事实可能较长，最多折 2 行，不要用省略号把关键信息切掉 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .event-panel__to-bottom {
@@ -4685,8 +4864,9 @@ textarea::-webkit-scrollbar-thumb {
 .event-panel__predict {
   display: flex;
   gap: 8px;
-  padding: 4px 0;
+  padding: 1px 0;
   align-items: baseline;
+  line-height: 1.2;
 }
 
 .event-panel__predict-label {
@@ -4713,11 +4893,11 @@ textarea::-webkit-scrollbar-thumb {
 }
 
 .event-panel__reason {
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 1px;
+  padding-top: 1px;
   border-top: 1px dashed rgba(214, 225, 240, 0.14);
   color: rgba(216, 230, 249, 0.7);
-  font-size: 11px;
+  font-size: 6px;
 }
 
 /* 编排 tab */
@@ -5650,6 +5830,7 @@ textarea::-webkit-scrollbar-thumb {
   right: 10px;
   bottom: 70px;
   max-height: calc(100vh - 210px);
+  z-index: 20;
 }
 
 .play-sheet--tips {

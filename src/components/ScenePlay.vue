@@ -1942,9 +1942,12 @@ async function exitPluginMiniGame() {
  */
 onMounted(() => {
   window.addEventListener("message", onPluginIframeMessage);
+  // 点击「切换面板」区域之外时收起下拉菜单。
+  document.addEventListener("click", handleEventPanelOutsideClick);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("message", onPluginIframeMessage);
+  document.removeEventListener("click", handleEventPanelOutsideClick);
 });
 
 /**
@@ -3277,7 +3280,7 @@ const runtimeDebugNextRoleLabel = computed(() => {
  * ★ 事件链 v2：事件状态面板
  * ------------------------------------------------------------
  * 面板数据全部来自 store.state（后端 storyInfo 顺带返回），前端只做展示与换算：
- * - 三态 i/s/f 由后端统一算好（displayStatus），前端不再自行判断 eventStatus；
+ * - 三态 i/s/f 由后端统一算好（displayStatus），另有 u 表示"待发生"，前端不再自行判断 eventStatus；
  * - 「剧情 / 自由」标识由 flowType 换算（free_runtime → 自由）；
  * - 事件链窗口由后端保证「当前事件为倒数第 3 条，倒数 4、5 为将要发生的事件」。
  * ============================================================ */
@@ -3290,8 +3293,153 @@ const EVENT_PANEL_TABS = [
   { key: "memory", label: "记忆" },
 ] as const;
 
+/**
+ * 「切换面板」按钮上显示的当前面板名。
+ *
+ * 用途：面板顶部的四个 tab 已被收进「切换面板」下拉按钮，
+ * 按钮上要能一眼看出"现在看的是哪一块"。
+ */
+const eventPanelCurrentTabLabel = computed(() => {
+  const hit = EVENT_PANEL_TABS.find((item) => item.key === store.state.eventPanelTab);
+  return hit?.label || "事件";
+});
+
+/**
+ * ★ 事件面板顶部的「实时状态」。
+ *
+ * 设计意图（2026-12-14）：
+ *   顶部这一行**不是**面板分类标签，而是一句会变的运行状态，
+ *   让用户一眼看出"现在在干嘛"：
+ *   - busy=true  → 状态圈持续旋转，表示系统正在干活；
+ *   - busy=false → 状态圈静止，表示在等用户输入或已经空闲。
+ *
+ * 判定顺序按"越具体越靠前"，保证同一时刻只显示最贴切的描述。
+ *
+ * @returns {{ text: string; busy: boolean }} 状态文案 + 是否处于工作态
+ */
+const eventPanelRuntimeStatus = computed(() => {
+  // 1) 会话打开失败：最需要暴露的异常。
+  if (store.state.sessionOpenError) {
+    return { text: "打开会话失败", busy: false };
+  }
+  // 2) 正在进入故事（首启会播放开场白 / 生成第一章）。
+  if (store.state.sessionOpening) {
+    return { text: sessionOpeningStageText.value || "正在进入故事…", busy: true };
+  }
+  // 3) 编排请求在途：正在决定下一个发言角色。
+  if (store.state.runtimeProcessingPending) {
+    return { text: "角色编排中…", busy: true };
+  }
+  // 4) 用户消息已发出，等待后端处理。
+  if (store.state.sendPending) {
+    return { text: "发送中…", busy: true };
+  }
+  // 5) 台词揭示中（逐字显示）。
+  if (store.state.runtimeRevealPending) {
+    return { text: "台词揭示中…", busy: true };
+  }
+  // 6) 语音链路：流式生成 / 加载音频 / 播放。
+  const voicePhase = runtimeVoicePhase.value;
+  if (voicePhase === "streaming") {
+    return { text: "台词生成中…", busy: true };
+  }
+  if (voicePhase === "loading") {
+    return { text: "语音加载中…", busy: true };
+  }
+  if (voicePhase === "playing") {
+    const speaker = scalarText(latestMessageByKey(runtimeVoiceMessageKey.value)?.role || "");
+    return { text: speaker ? `${speaker} 正在说话…` : "语音播放中…", busy: true };
+  }
+  // 7) 小游戏进行中（插件自己驱动局面）。
+  if (activeMiniGame.value) {
+    return { text: "小游戏进行中…", busy: true };
+  }
+  // 8) 后端下发的阶段文案（播放开场白 / 生成第一章内容 / 回溯后继续编排）。
+  if (sessionRuntimeStageText.value) {
+    return { text: `${sessionRuntimeStageText.value}…`, busy: true };
+  }
+  // 9) 回合状态：等用户 / 等下一轮推进。
+  const inputStatus = currentRuntimeInputStatus.value;
+  if (inputStatus === "waiting_player") {
+    return { text: "等待用户输入", busy: false };
+  }
+  if (inputStatus === "sending") {
+    return { text: "生成中…", busy: true };
+  }
+  if (inputStatus === "waiting_next") {
+    return { text: "等待下一轮推进…", busy: false };
+  }
+  return { text: "空闲", busy: false };
+});
+
+/**
+ * 「切换面板」下拉菜单的展开态。
+ *
+ * 用途：四个面板（事件 / 章节 / 编排 / 记忆）从顶部标签页收进这个下拉按钮，
+ * 顶部腾出来的位置留给真正的运行状态。
+ */
+const eventPanelSwitcherOpen = ref(false);
+
+/**
+ * 「切换面板」区域的 DOM 引用。
+ *
+ * 用途：判断鼠标点击是否落在下拉按钮/菜单之外，用于点击外部自动收起。
+ */
+const eventPanelSwitcherRef = ref<HTMLElement | null>(null);
+
+/**
+ * 展开/收起「切换面板」下拉菜单。
+ */
+function toggleEventPanelSwitcher() {
+  eventPanelSwitcherOpen.value = !eventPanelSwitcherOpen.value;
+}
+
+/**
+ * 切换到指定面板，并收起下拉菜单。
+ *
+ * @param tab 目标面板
+ */
+function selectEventPanelTab(tab: "event" | "chapter" | "orchestration" | "memory") {
+  eventPanelSwitcherOpen.value = false;
+  store.setEventPanelTab(tab);
+}
+
+/**
+ * 点击「切换面板」区域之外时收起下拉菜单。
+ *
+ * @param event 鼠标事件
+ */
+function handleEventPanelOutsideClick(event: MouseEvent) {
+  if (!eventPanelSwitcherOpen.value) return;
+  const root = eventPanelSwitcherRef.value;
+  const target = event.target as Node | null;
+  // 点在按钮或菜单内部（ref 包裹了两者）时不处理。
+  if (root && target && root.contains(target)) return;
+  eventPanelSwitcherOpen.value = false;
+}
+
+// 面板收起时同步收起下拉菜单，避免下次打开时菜单还挂在半空。
+watch(
+  () => store.state.eventPanelOpen,
+  (open) => {
+    if (!open) eventPanelSwitcherOpen.value = false;
+  },
+);
+
 /** 事件链列表的 DOM 引用，用于"置底"滚动 */
 const eventPanelListRef = ref<HTMLElement | null>(null);
+
+/**
+ * 事件 tab 的展开态。
+ *
+ * ★ 事件链 v2 原型要求：面板打开后默认「收起」，只显示"当前事件"一行；
+ *   点【展开】才显示 5 条事件记录（可上下滚动 + 置底按钮）。
+ *   因此这里独立于 store 的 eventPanelOpen，面板收起时重置为收起态。
+ */
+const eventPanelExpanded = ref(false);
+
+/** 章节 tab 的事实列表 DOM 引用，用于"置底"滚动 */
+const eventPanelChapterListRef = ref<HTMLElement | null>(null);
 
 /** 事件 tab 的窗口条目 */
 const eventPanelWindowItems = computed(() => store.state.eventChainPanel?.window || []);
@@ -3313,6 +3461,18 @@ const eventPanelProgressText = computed(() => {
   const progress = store.state.eventChainPanel?.progress;
   if (!progress || !progress.total) return "";
   return `${progress.current}/${progress.total}`;
+});
+
+/**
+ * 事件 tab：进度条填充比例（0~1）。
+ *
+ * 用于把"事件进度"画成可视进度条；无进度数据时按 0 处理。
+ */
+const eventPanelProgressRatio = computed(() => {
+  const progress = store.state.eventChainPanel?.progress;
+  if (!progress || !progress.total) return 0;
+  const ratio = (Number(progress.current) || 0) / Number(progress.total);
+  return Math.max(0, Math.min(1, ratio));
 });
 
 /** 章节 tab：面板数据 */
@@ -3383,6 +3543,39 @@ function scrollEventPanelToBottom() {
   if (!el) return;
   el.scrollTop = el.scrollHeight;
 }
+
+/**
+ * 把章节事实列表滚动到底部。
+ *
+ * 用途：章节判定 tab 的"发生了什么事实"是累积记录，
+ * 最新一条在底部，需要置底按钮快速跳到最新判定。
+ */
+function scrollChapterFactsToBottom() {
+  const el = eventPanelChapterListRef.value;
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+}
+
+/**
+ * 切换事件 tab 的展开/收起。
+ *
+ * ★ 默认收起（只显示当前事件），展开后显示 5 条事件记录；
+ *   展开瞬间自动置底，让最新的事件记录直接可见。
+ */
+function toggleEventPanelExpanded() {
+  eventPanelExpanded.value = !eventPanelExpanded.value;
+  if (eventPanelExpanded.value) {
+    nextTick(() => scrollEventPanelToBottom());
+  }
+}
+
+// 面板收起时重置展开态：下次打开保持"只显示当前事件"的默认形态
+watch(
+  () => store.state.eventPanelOpen,
+  (open) => {
+    if (!open) eventPanelExpanded.value = false;
+  },
+);
 
 const runtimeDebugStatusLabel = computed(() => {
   const status = currentRuntimeInputStatus.value || scalarText(latestRuntimeChatTrace.value?.currentStatus);
@@ -5371,82 +5564,150 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <!-- ★ 事件链 v2：事件状态面板（半透明，四个 tab） -->
+      <!-- ★ 事件链 v2：事件状态面板（半透明） -->
       <section v-if="store.state.eventPanelOpen" class="event-panel">
-        <nav class="event-panel__tabs">
-          <button
-            v-for="tab in EVENT_PANEL_TABS"
-            :key="tab.key"
-            type="button"
-            class="event-panel__tab"
-            :class="{ 'event-panel__tab--active': store.state.eventPanelTab === tab.key }"
-            @click="store.setEventPanelTab(tab.key)"
-          >
-            {{ tab.label }}
-          </button>
+        <!--
+          ★ 状态行：显示"现在在干嘛"的实时状态。
+          左侧是状态标签 + 转动的圈 + 会变的状态文案；
+          右侧是【切换面板】按钮（默认事件面板）与收起按钮。
+          ★ 面板分类（事件/章节/编排/记忆）不再是常驻标签页，收进「切换面板」下拉里，
+            顶部位置全部留给真正的运行状态。
+        -->
+        <div class="event-panel__statusbar">
+          <span class="event-panel__status-label">状态</span>
+          <!-- 转动的圈：busy 时持续旋转，表示系统正在干活；空闲时静止 -->
+          <span
+            class="event-panel__status-spinner"
+            :class="{ 'event-panel__status-spinner--busy': eventPanelRuntimeStatus.busy }"
+            aria-hidden="true"
+          ></span>
+          <span class="event-panel__status-text">{{ eventPanelRuntimeStatus.text }}</span>
+
+          <!-- 面板切换：下拉按钮 + 菜单 -->
+          <div ref="eventPanelSwitcherRef" class="event-panel__switcher">
+            <button
+              type="button"
+              class="event-panel__switcher-btn"
+              :aria-expanded="eventPanelSwitcherOpen"
+              aria-haspopup="menu"
+              @click="toggleEventPanelSwitcher()"
+            >
+              <span class="event-panel__switcher-btn-label">切换面板</span>
+              <span class="event-panel__switcher-btn-value">{{ eventPanelCurrentTabLabel }}</span>
+              <svg class="event-panel__switcher-caret" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 9l6 6 6-6"></path>
+              </svg>
+            </button>
+            <div v-if="eventPanelSwitcherOpen" class="event-panel__switcher-menu" role="menu">
+              <button
+                v-for="tab in EVENT_PANEL_TABS"
+                :key="tab.key"
+                type="button"
+                role="menuitem"
+                class="event-panel__switcher-item"
+                :class="{ 'event-panel__switcher-item--active': store.state.eventPanelTab === tab.key }"
+                @click="selectEventPanelTab(tab.key)"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+          </div>
+
           <button type="button" class="event-panel__close" aria-label="收起事件面板" @click="store.toggleEventPanel()">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18"></path>
             </svg>
           </button>
-        </nav>
+        </div>
 
         <!-- 事件 tab -->
         <div v-if="store.state.eventPanelTab === 'event'" class="event-panel__body">
+          <!--
+            ★ 当前事件行：面板默认唯一可见的内容。
+            结构：当前事件 (剧情/自由) {事件摘要} {事件进度} 【展开按钮】【章节判定】
+          -->
           <div class="event-panel__current">
+            <span class="event-panel__current-label">当前事件</span>
             <span class="event-panel__current-flow">{{ eventPanelCurrentFlowLabel }}</span>
             <span class="event-panel__current-summary">{{ eventPanelCurrentSummary }}</span>
-            <span v-if="eventPanelProgressText" class="event-panel__current-progress">{{ eventPanelProgressText }}</span>
-            <button type="button" class="event-panel__link" @click="store.setEventPanelTab('chapter')">章节判定</button>
-          </div>
-          <!-- ★ 自由模式提示：自由模式不调用章节判定与事件进度判定，事件由编排 AI 推进 -->
-          <div v-if="eventPanelIsFreeMode" class="event-panel__notice">
-            自由模式：不进行章节判定与事件进度判定，事件由角色编排持续推进，下方事实由编排结果累积产生。
-          </div>
-          <!-- ★ 自由模式事实流：编排 AI 每轮写入的事实 -->
-          <div v-if="eventPanelIsFreeMode && eventPanelFreeModeFacts.length" class="event-panel__section-title">
-            已累积事实
-          </div>
-          <div v-if="eventPanelIsFreeMode && eventPanelFreeModeFacts.length" class="event-panel__list-wrap">
-            <ul class="event-panel__list event-panel__list--facts">
-              <li v-for="(fact, index) in eventPanelFreeModeFacts" :key="`free-fact-${index}`" class="event-panel__fact">
-                {{ fact }}
-              </li>
-            </ul>
-          </div>
-          <div class="event-panel__list-wrap">
-            <ul ref="eventPanelListRef" class="event-panel__list">
-              <li
-                v-for="item in eventPanelWindowItems"
-                :key="`${item.index}-${item.summary}`"
-                class="event-panel__item"
-                :class="{
-                  'event-panel__item--current': item.isCurrent,
-                  'event-panel__item--upcoming': item.isUpcoming,
-                }"
-              >
-                <span class="event-panel__item-flow">{{ eventPanelFlowLabel(item.flowType) }}</span>
-                <span class="event-panel__item-summary">{{ item.summary || "（未命名事件）" }}</span>
-                <span class="event-panel__item-status" :class="`event-panel__item-status--${item.displayStatus}`">
-                  {{ item.displayStatus }}
-                </span>
-                <span v-if="item.facts.length" class="event-panel__item-facts">
-                  事实：{{ item.facts.join("；") }}
-                </span>
-              </li>
-            </ul>
-            <button
-              v-if="eventPanelWindowItems.length > 3"
-              type="button"
-              class="event-panel__to-bottom"
-              aria-label="滚动到最新事件"
-              @click="scrollEventPanelToBottom()"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 5v14M6 13l6 6 6-6"></path>
-              </svg>
+            <span v-if="eventPanelProgressText" class="event-panel__current-progress">
+              <span class="event-panel__progress" aria-hidden="true">
+                <span
+                  class="event-panel__progress-fill"
+                  :style="{ width: `${Math.round(eventPanelProgressRatio * 100)}%` }"
+                ></span>
+              </span>
+              <span class="event-panel__progress-text">{{ eventPanelProgressText }}</span>
+            </span>
+            <button type="button" class="event-panel__link" @click="toggleEventPanelExpanded()">
+              {{ eventPanelExpanded ? "收起" : "展开" }}
             </button>
+            <button type="button" class="event-panel__link" @click="selectEventPanelTab('chapter')">章节判定</button>
           </div>
+
+          <!-- ★ 展开后才显示事件记录（5 条：当前事件为倒数第 3 条，倒数 4、5 为将要发生的事件） -->
+          <template v-if="eventPanelExpanded">
+            <!-- 自由模式提示：自由模式不调用章节判定与事件进度判定，事件由编排 AI 推进 -->
+            <div v-if="eventPanelIsFreeMode" class="event-panel__notice">
+              自由模式：不进行章节判定与事件进度判定，事件由角色编排持续推进，下方事实由编排结果累积产生。
+            </div>
+            <!-- 自由模式事实流：编排 AI 每轮写入的事实 -->
+            <div v-if="eventPanelIsFreeMode && eventPanelFreeModeFacts.length" class="event-panel__section-title">
+              已累积事实
+            </div>
+            <div v-if="eventPanelIsFreeMode && eventPanelFreeModeFacts.length" class="event-panel__list-wrap">
+              <ul class="event-panel__list event-panel__list--facts">
+                <li v-for="(fact, index) in eventPanelFreeModeFacts" :key="`free-fact-${index}`" class="event-panel__fact">
+                  {{ fact }}
+                </li>
+              </ul>
+            </div>
+            <div class="event-panel__list-wrap">
+              <ul ref="eventPanelListRef" class="event-panel__list">
+                <li
+                  v-for="item in eventPanelWindowItems"
+                  :key="`${item.index}-${item.summary}`"
+                  class="event-panel__item"
+                  :class="{
+                    'event-panel__item--current': item.isCurrent,
+                    'event-panel__item--upcoming': item.isUpcoming,
+                  }"
+                >
+                  <span class="event-panel__item-flow">{{ eventPanelFlowLabel(item.flowType) }}</span>
+                  <span class="event-panel__item-summary">{{ item.summary || "（未命名事件）" }}</span>
+                  <!--
+                    状态位只对已发生的事件有意义（i 进行中 / s 已完成 / f 已失败）。
+                    倒数 4、5 条是"将要发生的事件"，后端标为 u（待发生），
+                    这里显示「待」而不是 i，避免把还没发生的事件误读成已在进行。
+                  -->
+                  <span
+                    v-if="item.isUpcoming || item.displayStatus === 'u'"
+                    class="event-panel__item-status event-panel__item-status--u"
+                  >
+                    待
+                  </span>
+                  <span v-else class="event-panel__item-status" :class="`event-panel__item-status--${item.displayStatus}`">
+                    ({{ item.displayStatus }})
+                  </span>
+                  <span v-if="item.facts.length" class="event-panel__item-facts">
+                    事实：{{ item.facts.join("；") }}
+                  </span>
+                </li>
+                <li v-if="!eventPanelWindowItems.length" class="event-panel__empty">暂无事件记录</li>
+              </ul>
+              <button
+                v-if="eventPanelWindowItems.length > 3"
+                type="button"
+                class="event-panel__to-bottom"
+                aria-label="滚动到最新事件"
+                @click="scrollEventPanelToBottom()"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M6 13l6 6 6-6"></path>
+                </svg>
+              </button>
+            </div>
+          </template>
         </div>
 
         <!-- 章节 tab -->
@@ -5458,12 +5719,23 @@ onBeforeUnmount(() => {
           <template v-else>
             <div class="event-panel__section-title">发生了什么事实</div>
             <div class="event-panel__list-wrap">
-              <ul class="event-panel__list event-panel__list--facts">
+              <ul ref="eventPanelChapterListRef" class="event-panel__list event-panel__list--facts">
                 <li v-for="(fact, index) in eventPanelChapterFacts" :key="`fact-${index}`" class="event-panel__fact">
                   {{ fact }}
                 </li>
                 <li v-if="!eventPanelChapterFacts.length" class="event-panel__empty">尚未判定</li>
               </ul>
+              <button
+                v-if="eventPanelChapterFacts.length > 3"
+                type="button"
+                class="event-panel__to-bottom"
+                aria-label="滚动到最新事实"
+                @click="scrollChapterFactsToBottom()"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M6 13l6 6 6-6"></path>
+                </svg>
+              </button>
             </div>
             <div class="event-panel__predict event-panel__predict--failure">
               <span class="event-panel__predict-label">失败预测</span>

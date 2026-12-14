@@ -449,7 +449,7 @@ export interface StoryInitResult {
  *
  * 用途：
  * - 承载「事件」tab 展开后的 5 行记录；
- * - displayStatus 是后端统一换算过的三态：i 进行中 / s 已完成 / f 已失败，
+ * - displayStatus 是后端统一换算过的状态：i 进行中 / s 已完成 / f 已失败 / u 待发生，
  *   前端不再自行判断 eventStatus。
  */
 export interface EventChainPanelItem {
@@ -461,8 +461,11 @@ export interface EventChainPanelItem {
   kind: string;
   /** 流程类型：introduction / chapter_content / chapter_ending_check / free_runtime */
   flowType: string;
-  /** 三态显示值：i 进行中 / s 已完成 / f 已失败 */
-  displayStatus: "i" | "s" | "f";
+  /**
+   * 显示状态（后端统一换算）：
+   * - i 进行中 / s 已完成 / f 已失败 / u 待发生（尚未开始）
+   */
+  displayStatus: "i" | "s" | "f" | "u";
   /** 事件事实（最多 3 条） */
   facts: string[];
   /** 是否是当前正在推进的事件 */
