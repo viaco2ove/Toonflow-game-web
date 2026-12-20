@@ -31,7 +31,7 @@ export interface RealtimeAckEntry {
 
 export interface RealtimeEvents {
   /** 收到 sync/push 的完整状态（与 HTTP res.state 同构，直接喂 pluginLiveState） */
-  onState: (state: any, actions: any[] | undefined, response: string | undefined) => void;
+  onState: (state: any, actions: any[] | undefined, response: string | undefined, rt?: { waitMs: number; execMs: number; depth: number }) => void;
   /** 通道状态变化（off/connecting/open/fallback） */
   onChannelChange?: (s: RealtimeChannelState) => void;
   /** 动作 ack（调试 HUD / toast 用） */
@@ -117,7 +117,7 @@ export class PluginRealtimeChannel {
       let m: any;
       try { m = JSON.parse(String(ev.data)); } catch { return; }
       if (m.type === "sync" || m.type === "push") {
-        if (m.state) this.opts.events.onState(m.state, m.actions, m.response);
+        if (m.state) this.opts.events.onState(m.state, m.actions, m.response, m.__rt);
       } else if (m.type === "ack") {
         const entry = this.ackHistory.find((a) => a.actionId === String(m.actionId || ""));
         if (entry) {

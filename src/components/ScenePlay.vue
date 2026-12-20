@@ -1541,7 +1541,7 @@ const pluginPanelFullscreen = ref(false);
  * 实时 tick 镜像：iframe 每帧通过 tf_plugin_tick 让宿主代发 /plugin/tick，
  * 后端回推的最新 plugin_state 暂存到这里，优先于 activeMiniGame 推给 iframe 渲染。
  */
-const pluginLiveState = ref<{ state: any; actions: string[]; response: string } | null>(null);
+const pluginLiveState = ref<{ state: any; actions: string[]; response: string; rt?: { waitMs: number; execMs: number; depth: number } } | null>(null);
 // ★ 2026-11-17 stale 镜像防护：pluginLiveState 必须绑定捕获时的 realtimeScopeKey
 //   （pluginId|故事会话Id）。小游戏会话重建（#退出 → #野外生存）时故事会话不变，
 //   但 pluginMinigameView 会 null→重建，realtimeScopeKey watch 必然触发 → 清空镜像。
@@ -1641,13 +1641,15 @@ function createRealtimeChannel(): PluginRealtimeChannel {
     getSessionId: () => String(store.state.currentSessionId || "").trim(),
     getPluginId: () => pluginMinigameView.value?.contribute.pluginId || "",
     events: {
-      onState: (state, actions, response) => {
+      onState: (state, actions, response, rt) => {
         // 与 HTTP res.state 同构：直接喂既有消费路径
         pluginLiveStateScope = realtimeScopeKey.value;
         pluginLiveState.value = {
           state,
           actions: Array.isArray(actions) ? actions : [],
           response: String(response || ""),
+          // ★ 2026-12-20：动作队列积压指标（延迟旁的「积压」显示用）
+          rt: rt && typeof rt === "object" ? rt : undefined,
         };
         pushPluginStateToIframe();
       },
@@ -1757,6 +1759,8 @@ async function handlePluginTick(tick: { action: string; params: Record<string, u
         state: res.state,
         actions: Array.isArray(res.actions) ? res.actions : [],
         response: String(res.response || ""),
+        // ★ 2026-12-20：HTTP 回退通道的积压指标
+        rt: res.__rt && typeof res.__rt === "object" ? res.__rt : undefined,
       };
       pushPluginStateToIframe();
     }
@@ -1988,6 +1992,8 @@ function pushPluginStateToIframe() {
         state: toClonable(state),
         actions: toClonable(actions),
         response,
+        // ★ 2026-12-20：动作队列积压指标（waitMs / execMs / depth）→ 插件 HUD 显示「积压」
+        __rt: live?.rt,
       },
       "*",
     );
