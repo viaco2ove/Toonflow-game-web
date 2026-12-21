@@ -1824,6 +1824,13 @@ async function handlePluginTick(tick: { action: string; params: Record<string, u
 function onPluginIframeMessage(event: MessageEvent) {
   const d: any = event?.data;
   if (!d || typeof d !== "object") return;
+  // ★ 2026-12-21：插件就绪通知（插件在注册好 onHostState 监听后发）。
+  //   插件启动期（onMounted 里一串 await）可能错过宿主的推送 → 永远停在初始画面。
+  //   收到通知立刻补推一次当前状态，让插件主动对齐，不依赖"恰好赶上"某一次推送。
+  if (d.type === "tf_plugin_loaded") {
+    pushPluginStateToIframe();
+    return;
+  }
   if (d.type === "tf_plugin_tick") {
     void handlePluginTick({
       action: String(d.action || "tick"),
@@ -1993,11 +2000,19 @@ function pushPluginStateToIframe() {
         actions: toClonable(actions),
         response,
         // ★ 2026-12-20：动作队列积压指标（waitMs / execMs / depth）→ 插件 HUD 显示「积压」
-        __rt: live?.rt,
+        // ★★ 2026-12-21 修复「开始游戏」20 秒超时：
+        //   __rt 来自 pluginLiveState（深 ref）→ 是 Vue 响应式 Proxy，**不能结构化克隆**。
+        //   原先直接透传导致每次 postMessage 抛 DataCloneError（被下面的 catch 静默吞掉），
+        //   插件 iframe 永远收不到 tf_plugin_state → 选人页角色为空 + 开始游戏超时。
+        //   这里和其他字段一样先深拷贝成纯对象。
+        __rt: live?.rt ? toClonable(live.rt) : undefined,
       },
       "*",
     );
   } catch (err) {
+    // ★ 2026-12-21：不能静默。postMessage 失败 = 插件收不到任何状态（表现为
+    //   「开始超时」/ 画面永远停在初始态），必须让控制台可见，否则问题会被完全掩盖。
+    console.error("[aiGame][plugin] postMessage 失败（插件将收不到状态）:", err);
     WebDebugLogUtil.log("[aiGame][plugin] postMessage 失败", { err: String(err) });
   }
 }
