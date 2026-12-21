@@ -161,6 +161,14 @@ export const MODEL_MANUFACTURERS: ManufacturerOption[] = [
     },
   },
   {
+    value: "siliconflowGlobal",
+    label: "硅基流动国际版",
+    website: "https://cloud.siliconflow.com/account/ak",
+    defaults: {
+      image: "https://api.siliconflow.com/v1/images/generations",
+    },
+  },
+  {
     value: "xiaomimimo",
     label: "小米 MiMo",
     website: "https://platform.xiaomimimo.com/console/api-keys",
@@ -338,6 +346,10 @@ export function defaultModelNameFor(manufacturer: string, type: ModelConfigKind,
   }
 
   // 图像模型
+  if (type === "image" && manufacturer === "siliconflowGlobal") {
+    // 硅基流动国际版：文生图默认 FLUX.2-pro；图生图必须用支持 image 参数的编辑类模型
+    return modelType === "i2i" ? "Qwen/Qwen-Image-Edit" : "black-forest-labs/FLUX.2-pro";
+  }
   if (type === "image" && manufacturer === "bria") {
     return "RMBG-2.0";
   }
