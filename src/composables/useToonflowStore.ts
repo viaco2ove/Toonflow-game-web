@@ -1946,7 +1946,14 @@ function createToonflowStore() {
       WebDebugLogUtil.log("[orchestrateSession] result", result);
     }
     WebDebugLogUtil.log("[orchestrateSession] resolveSessionOrchestration result", result);
-    return normalizeSessionOrchestrationResult(result);
+    const normalized = normalizeSessionOrchestrationResult(result);
+    // ★ 中间 Agent 异常提示（事件进度 / 编排阶段意图分析 / 章节判定 / 编排师）。
+    //   后端只有在用户没勾「中间 agent 异常静默」时才会带上这些提示。
+    const agentWarnings = Array.isArray(normalized.agentWarnings) ? normalized.agentWarnings.filter(Boolean) : [];
+    if (agentWarnings.length) {
+      state.notice = agentWarnings.join("；");
+    }
+    return normalized;
   }
 
   /**
@@ -5433,6 +5440,25 @@ function createToonflowStore() {
     }
   }
 
+  /**
+   * 保存「编排请求参数」模块的参数（四个编排 Agent 的参数模式 + 「上下文与接口速度」+ 静默开关）。
+   *
+   * 传 null 表示"沿用程序默认值"。
+   */
+  async function saveOrchestrationRequestParams(payload: StoryRuntimeConfig) {
+    try {
+      const saved = await api.saveStoryRuntimeConfig(payload);
+      if (saved) {
+        state.storyRuntimeSettings = { ...state.storyRuntimeSettings, ...saved } as StoryRuntimeSettings;
+      }
+      state.notice = "编排请求参数已保存";
+      return true;
+    } catch (err) {
+      state.notice = `保存失败：${(err as Error)?.message || String(err)}`;
+      return false;
+    }
+  }
+
   async function addManagedModelConfig(payload: ModelConfigPayload) {
     await api.addModelConfig(payload);
     await ensureSettingsPanelData(true);
@@ -7730,6 +7756,11 @@ function createToonflowStore() {
       }
       state.sendText = "";
       clearRuntimeRetryState();
+      // ★ 中间 Agent 异常提示（意图分析等跑在 addMessage 链上的环节）。
+      const addMessageWarnings = Array.isArray(result?.agentWarnings) ? result.agentWarnings.filter(Boolean) : [];
+      if (addMessageWarnings.length) {
+        state.notice = addMessageWarnings.join("；");
+      }
       applySessionNarrativeResult(result, {
         forceClearMiniGame: shouldCloseMiniGamePanel,
       });
@@ -8711,6 +8742,7 @@ function createToonflowStore() {
     saveAiPromptParams,
     saveContextSpeedParams,
     saveFastContextSpeedParams,
+    saveOrchestrationRequestParams,
     settingsRecommendedModel,
     settingsModelAdvisory,
     currentStoryPromptValue,

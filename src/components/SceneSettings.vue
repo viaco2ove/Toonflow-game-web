@@ -369,6 +369,231 @@ async function resetFastContextSpeedParams() {
   syncFastContextSpeedDraft();
 }
 
+// ============== 模型调整 · 编排请求参数 ==============
+/**
+ * 「编排请求参数」模块的草稿。
+ *
+ * 覆盖四个编排 Agent：事件进度检测 / 编排阶段意图分析 / 章节判定 / 编排师。
+ * 每组一个参数模式（不设置 / 极速 / 均衡 / 自定义）+ 一组「上下文与接口速度」。
+ */
+type AgentParamMode = "unset" | "fast" | "balanced" | "custom";
+
+/** 四个编排 Agent 的展示配置（key 与后端字段一一对应）。 */
+const ORCHESTRATION_AGENT_GROUPS = [
+  {
+    key: "eventProgress" as const,
+    label: "事件进度参数",
+    modeKey: "eventProgressParamMode" as const,
+    paramsKey: "eventProgressParams" as const,
+    hint: "判断当前事件是否结束、进行到哪一步的那一步 AI。",
+  },
+  {
+    key: "intentAnalysis" as const,
+    label: "编排阶段意图分析参数",
+    modeKey: "intentAnalysisParamMode" as const,
+    paramsKey: "intentAnalysisParams" as const,
+    hint: "编排阶段识别「创建任务」等意图的那一步 AI。",
+  },
+  {
+    key: "chapterJudge" as const,
+    label: "章节判定参数",
+    modeKey: "chapterJudgeParamMode" as const,
+    paramsKey: "chapterJudgeParams" as const,
+    hint: "判断章节成功 / 失败 / 继续的那一步 AI。",
+  },
+  {
+    key: "orchestrator" as const,
+    label: "编排师参数",
+    modeKey: "orchestratorParamMode" as const,
+    paramsKey: "orchestratorParams" as const,
+    hint: "决定本轮由谁发言、为什么说的那一步 AI。",
+  },
+];
+
+/** 编排请求参数的草稿（每组：参数模式 + 上下文与接口速度）。 */
+const orchestrationRequestDraft = reactive({
+  eventProgressParamMode: "unset" as AgentParamMode,
+  eventProgressParams: {
+    ctxWorldBookBudget: null as number | null,
+    ctxRecentTurns: null as number | null,
+    speedTimeoutSeconds: null as number | null,
+    speedMaxRetries: null as number | null,
+  },
+  intentAnalysisParamMode: "unset" as AgentParamMode,
+  intentAnalysisParams: {
+    ctxWorldBookBudget: null as number | null,
+    ctxRecentTurns: null as number | null,
+    speedTimeoutSeconds: null as number | null,
+    speedMaxRetries: null as number | null,
+  },
+  /** 意图分类时机（用户说话 / 编排 / 双重，默认用户说话） */
+  intentAnalysisTiming: "userSpeech" as "userSpeech" | "orchestration" | "both",
+  chapterJudgeParamMode: "unset" as AgentParamMode,
+  chapterJudgeParams: {
+    ctxWorldBookBudget: null as number | null,
+    ctxRecentTurns: null as number | null,
+    speedTimeoutSeconds: null as number | null,
+    speedMaxRetries: null as number | null,
+  },
+  orchestratorParamMode: "unset" as AgentParamMode,
+  orchestratorParams: {
+    ctxWorldBookBudget: null as number | null,
+    ctxRecentTurns: null as number | null,
+    speedTimeoutSeconds: null as number | null,
+    speedMaxRetries: null as number | null,
+  },
+  /** 中间 agent 异常静默（默认不勾选 = 出错时前端能看见提示） */
+  silentAgentErrors: false,
+});
+
+/** 把后端运行时配置同步到编排请求参数草稿 */
+function syncOrchestrationRequestDraft() {
+  const settings = store.state.storyRuntimeSettings;
+  for (const group of ORCHESTRATION_AGENT_GROUPS) {
+    const mode = (settings as any)[group.modeKey] ?? "unset";
+    (orchestrationRequestDraft as any)[group.modeKey] = mode;
+    const params = (settings as any)[group.paramsKey] || {};
+    const target = (orchestrationRequestDraft as any)[group.paramsKey];
+    target.ctxWorldBookBudget = params.ctxWorldBookBudget ?? null;
+    target.ctxRecentTurns = params.ctxRecentTurns ?? null;
+    target.speedTimeoutSeconds = params.speedTimeoutSeconds ?? null;
+    target.speedMaxRetries = params.speedMaxRetries ?? null;
+  }
+  orchestrationRequestDraft.intentAnalysisTiming = (settings as any).intentAnalysisTiming || "userSpeech";
+  orchestrationRequestDraft.silentAgentErrors = Boolean(settings.silentAgentErrors);
+}
+
+/**
+ * 判断某组参数当前是否生效。
+ *
+ * - 不设置：跟随公共组的「使用公共配置」，本组参数不生效；
+ * - 极速 / 均衡：使用内置档位 + 本组填的自定义值（自定义值优先）；
+ * - 自定义：只用本组填的值。
+ */
+function agentParamsActive(mode: AgentParamMode): boolean {
+  return mode !== "unset";
+}
+
+/** 保存编排请求参数 */
+async function saveOrchestrationRequestParams() {
+  await store.saveOrchestrationRequestParams({
+    eventProgressParamMode: orchestrationRequestDraft.eventProgressParamMode,
+    eventProgressParams: {
+      ctxWorldBookBudget: toNumberOrNull(orchestrationRequestDraft.eventProgressParams.ctxWorldBookBudget),
+      ctxRecentTurns: toNumberOrNull(orchestrationRequestDraft.eventProgressParams.ctxRecentTurns),
+      speedTimeoutSeconds: toNumberOrNull(orchestrationRequestDraft.eventProgressParams.speedTimeoutSeconds),
+      speedMaxRetries: toNumberOrNull(orchestrationRequestDraft.eventProgressParams.speedMaxRetries),
+    },
+    intentAnalysisParamMode: orchestrationRequestDraft.intentAnalysisParamMode,
+    intentAnalysisParams: {
+      ctxWorldBookBudget: toNumberOrNull(orchestrationRequestDraft.intentAnalysisParams.ctxWorldBookBudget),
+      ctxRecentTurns: toNumberOrNull(orchestrationRequestDraft.intentAnalysisParams.ctxRecentTurns),
+      speedTimeoutSeconds: toNumberOrNull(orchestrationRequestDraft.intentAnalysisParams.speedTimeoutSeconds),
+      speedMaxRetries: toNumberOrNull(orchestrationRequestDraft.intentAnalysisParams.speedMaxRetries),
+    },
+    intentAnalysisTiming: orchestrationRequestDraft.intentAnalysisTiming,
+    chapterJudgeParamMode: orchestrationRequestDraft.chapterJudgeParamMode,
+    chapterJudgeParams: {
+      ctxWorldBookBudget: toNumberOrNull(orchestrationRequestDraft.chapterJudgeParams.ctxWorldBookBudget),
+      ctxRecentTurns: toNumberOrNull(orchestrationRequestDraft.chapterJudgeParams.ctxRecentTurns),
+      speedTimeoutSeconds: toNumberOrNull(orchestrationRequestDraft.chapterJudgeParams.speedTimeoutSeconds),
+      speedMaxRetries: toNumberOrNull(orchestrationRequestDraft.chapterJudgeParams.speedMaxRetries),
+    },
+    orchestratorParamMode: orchestrationRequestDraft.orchestratorParamMode,
+    orchestratorParams: {
+      ctxWorldBookBudget: toNumberOrNull(orchestrationRequestDraft.orchestratorParams.ctxWorldBookBudget),
+      ctxRecentTurns: toNumberOrNull(orchestrationRequestDraft.orchestratorParams.ctxRecentTurns),
+      speedTimeoutSeconds: toNumberOrNull(orchestrationRequestDraft.orchestratorParams.speedTimeoutSeconds),
+      speedMaxRetries: toNumberOrNull(orchestrationRequestDraft.orchestratorParams.speedMaxRetries),
+    },
+    silentAgentErrors: orchestrationRequestDraft.silentAgentErrors,
+  });
+  syncOrchestrationRequestDraft();
+}
+
+/** 恢复默认：四个 Agent 全部回到「不设置」，静默开关回到默认（不勾选） */
+async function resetOrchestrationRequestParams() {
+  await store.saveOrchestrationRequestParams({
+    eventProgressParamMode: "unset",
+    eventProgressParams: {
+      ctxWorldBookBudget: null,
+      ctxRecentTurns: null,
+      speedTimeoutSeconds: null,
+      speedMaxRetries: null,
+    },
+    intentAnalysisParamMode: "unset",
+    intentAnalysisParams: {
+      ctxWorldBookBudget: null,
+      ctxRecentTurns: null,
+      speedTimeoutSeconds: null,
+      speedMaxRetries: null,
+    },
+    intentAnalysisTiming: "userSpeech",
+    chapterJudgeParamMode: "unset",
+    chapterJudgeParams: {
+      ctxWorldBookBudget: null,
+      ctxRecentTurns: null,
+      speedTimeoutSeconds: null,
+      speedMaxRetries: null,
+    },
+    orchestratorParamMode: "unset",
+    orchestratorParams: {
+      ctxWorldBookBudget: null,
+      ctxRecentTurns: null,
+      speedTimeoutSeconds: null,
+      speedMaxRetries: null,
+    },
+    silentAgentErrors: false,
+  });
+  syncOrchestrationRequestDraft();
+}
+
+/** 编排请求参数卡片是否展开，默认折叠 */
+const orchestrationRequestExpanded = ref(false);
+
+/** 四个参数组各自的展开状态（默认全部折叠，点击组标题展开） */
+const agentGroupExpanded = reactive<Record<string, boolean>>({
+  eventProgress: false,
+  intentAnalysis: false,
+  chapterJudge: false,
+  orchestrator: false,
+});
+
+/** 切换某个参数组的展开/折叠状态 */
+function toggleAgentGroup(key: string) {
+  agentGroupExpanded[key] = !agentGroupExpanded[key];
+}
+
+/**
+ * 该组标题旁的角标文案（空字符串 = 不显示角标）。
+ *
+ * ★ 语义按「参数模式」区分，避免把预设档误标成「已自定义」：
+ * - 极速 → 「极速」（若又手动改了参数值 → 「极速·已改」）
+ * - 均衡 → 「均衡」（若又手动改了参数值 → 「均衡·已改」）
+ * - 自定义 → 「已自定义」
+ * - 不设置 → 只有手动填了参数值才显示「已自定义」，否则不显示（= 跟随默认）
+ */
+function agentGroupBadge(key: string): string {
+  const group = ORCHESTRATION_AGENT_GROUPS.find((item) => item.key === key);
+  if (!group) return "";
+  const draft = orchestrationRequestDraft as any;
+  const mode = String(draft[group.modeKey] || "unset");
+  const params = draft[group.paramsKey] || {};
+  const hasCustomValue = Object.values(params).some(
+    (value) => value !== null && value !== undefined && value !== "",
+  );
+  // 预设档：用户在预设基础上又改了具体数值时，角标要体现出来（否则「极速」会盖住自定义）。
+  if (mode === "fast") return hasCustomValue ? "极速·已改" : "极速";
+  if (mode === "balanced") return hasCustomValue ? "均衡·已改" : "均衡";
+  if (mode === "custom") return "已自定义";
+  return hasCustomValue ? "已自定义" : "";
+}
+
+/** 切换编排请求参数卡片的展开/折叠状态 */
+function toggleOrchestrationRequestParams() {
+  orchestrationRequestExpanded.value = !orchestrationRequestExpanded.value;
+}
+
 function syncPromptDrafts() {
   for (const item of store.state.storyPrompts) {
     promptDrafts[item.code] = store.currentStoryPromptValue(item.code);
@@ -517,6 +742,7 @@ onMounted(async () => {
     syncAiPromptDraft();
     syncContextSpeedDraft();
     syncFastContextSpeedDraft();
+    syncOrchestrationRequestDraft();
   }
 });
 
@@ -533,6 +759,7 @@ watch(
     syncAiPromptDraft();
     syncContextSpeedDraft();
     syncFastContextSpeedDraft();
+    syncOrchestrationRequestDraft();
   },
   { deep: true },
 );
@@ -901,7 +1128,7 @@ watch(
                     placeholder="默认 800 字"
                     :disabled="!moduleParamsActive"
                   />
-                  <span class="settings-ai-params-hint">本轮最多注入多少字的设定资料</span>
+                  <span class="settings-ai-params-hint">本轮最多注入多少 token 的设定资料（常驻条目不计入预算）</span>
                 </label>
               </div>
 
@@ -1046,10 +1273,11 @@ watch(
               <div class="settings-ai-params-helpbox__title">这组「公共」参数控制哪些 Agent</div>
               <ul class="settings-ai-params-helpbox__list">
                 <li><b>发言上下文轮数 / 发言上下文字符上限 / 同场角色数量上限</b>：只作用于<b>角色发言器</b>（storySpeakerModel / storyFastSpeakerModel）送进 prompt 的上下文。</li>
-                <li><b>世界书注入预算</b>：作用于<b>角色发言器</b>与<b>记忆管理</b>（storyMemoryModel）的世界书注入。</li>
+                <li><b>世界书注入预算</b>：作用于<b>角色发言器</b>、<b>记忆管理</b>（storyMemoryModel），以及<b>编排师</b>（storyOrchestratorModel）的世界书注入。</li>
                 <li><b>接口超时</b>：作用于<b>全部文本模型调用</b>——编排师、记忆管理、角色发言、任务模式台词、意图识别、游玩提示等。</li>
                 <li><b>流式分片字数 / 分片间隔</b>：只作用于<b>角色发言</b>的流式输出（/game/streamlines）。</li>
                 <li>「AI 提示参数-上下文与接口速度」那组参数只作用于<b>玩家行动提示器</b>（play_tip），与本组互不覆盖。</li>
+                <li>「编排请求参数」里各 Agent 的参数模式为<b>极速 / 均衡 / 自定义</b>时，该 Agent 使用<b>自己的</b>上下文与接口速度（自己的档位优先于本组），互不影响其它 Agent。</li>
                 <li>不勾选「使用公共配置」时，本组参数一格都不会下发到 Agent，各 Agent 保持程序原始默认值。</li>
               </ul>
             </div>
@@ -1119,7 +1347,7 @@ watch(
                     placeholder="默认 2000 字（紧凑档 800）"
                     :disabled="publicConfigDisabled"
                   />
-                  <span class="settings-ai-params-hint">本轮最多注入多少字的设定资料</span>
+                  <span class="settings-ai-params-hint">本轮最多注入多少 token 的设定资料（常驻条目不计入预算）</span>
                 </label>
               </div>
 
@@ -1171,6 +1399,156 @@ watch(
 
               <div class="settings-prompt-tip">
                 *默认值均为程序当前设置（与改动前完全一致），留空表示沿用程序默认值。默认不打勾「使用公共配置」，此时本组参数不会影响任何 Agent；勾选后才生效。开启极速后本组整体不生效，改用「AI 提示参数」里的「AI 提示参数-上下文与接口速度」那组参数。
+              </div>
+            </div>
+          </div>
+
+          <!-- 编排请求参数 -->
+          <div class="settings-prompt-card">
+            <div class="settings-prompt-head">
+              <div class="settings-prompt-heading">
+                <button
+                  class="settings-ai-params-toggle"
+                  type="button"
+                  :aria-expanded="orchestrationRequestExpanded"
+                  @click="toggleOrchestrationRequestParams"
+                >
+                  <span class="settings-ai-params-toggle__chevron" :class="{ 'is-open': orchestrationRequestExpanded }">▸</span>
+                  <span class="settings-prompt-title">编排请求参数</span>
+                </button>
+                <span class="settings-prompt-status" :class="{ custom: orchestrationRequestExpanded }">
+                  {{ orchestrationRequestExpanded ? "已展开" : "默认折叠" }}
+                </span>
+              </div>
+              <div class="settings-prompt-actions">
+                <button class="button small settings-prompt-secondary-btn" type="button" @click="resetOrchestrationRequestParams">恢复默认</button>
+                <button class="button small settings-solid-btn settings-prompt-save-btn" type="button" @click="saveOrchestrationRequestParams">保存</button>
+              </div>
+            </div>
+
+            <div v-show="orchestrationRequestExpanded" class="settings-ai-params-body">
+              <label class="settings-ai-params-switch">
+                <input v-model="orchestrationRequestDraft.silentAgentErrors" type="checkbox" />
+                <span class="settings-ai-params-switch__label">中间 agent 异常静默</span>
+                <span class="settings-ai-params-hint">
+                  默认<b>不勾选</b>：事件进度检测、编排阶段意图分析、章节判定、编排师 任一环节出错，前端都能看见提示；
+                  勾选后这些中间环节的异常一律静默吞掉，不打扰用户。
+                </span>
+              </label>
+
+              <div v-for="group in ORCHESTRATION_AGENT_GROUPS" :key="group.key" class="settings-ai-params-module">
+                <div class="settings-ai-params-module-head">
+                  <button
+                    class="settings-ai-params-toggle"
+                    type="button"
+                    :aria-expanded="agentGroupExpanded[group.key]"
+                    @click="toggleAgentGroup(group.key)"
+                  >
+                    <span class="settings-ai-params-toggle__chevron" :class="{ 'is-open': agentGroupExpanded[group.key] }">▸</span>
+                    <span class="settings-ai-params-group-title">{{ group.label }}</span>
+                  </button>
+                  <span v-if="agentGroupBadge(group.key)" class="settings-prompt-status custom">{{ agentGroupBadge(group.key) }}</span>
+                </div>
+
+                <div v-show="agentGroupExpanded[group.key]">
+                <label class="settings-ai-params-item settings-ai-params-item--mode">
+                  <span class="settings-ai-params-item__label">参数模式</span>
+                  <select v-model="orchestrationRequestDraft[group.modeKey]" class="input">
+                    <option value="unset">不设置（跟随「使用公共配置」）</option>
+                    <option value="fast">极速</option>
+                    <option value="balanced">均衡</option>
+                    <option value="custom">自定义</option>
+                  </select>
+                  <span class="settings-ai-params-hint">
+                    {{ group.hint }}
+                    不设置：该 Agent 沿用程序里的原始设置（上下文条数、世界书预算、重试次数都不下发），与改动前完全一致。
+                    极速：最紧的上下文 + 最短超时 + 不重试，出错时仍走原有兜底分支，主流程不会断。
+                    均衡：上下文与超时取中间值，比极速稳、比原版快。
+                    自定义：完全用下面这组参数；留空表示沿用程序原始默认值。
+                  </span>
+                </label>
+
+                <!-- ★ 意图分类时机：只在「编排阶段意图分析参数」组出现；不受参数模式影响，始终可调 -->
+                <label v-if="group.key === 'intentAnalysis'" class="settings-ai-params-item settings-ai-params-item--mode">
+                  <span class="settings-ai-params-item__label">意图分类时机</span>
+                  <select v-model="orchestrationRequestDraft.intentAnalysisTiming" class="input">
+                    <option value="userSpeech">用户说话（默认）</option>
+                    <option value="orchestration">编排</option>
+                    <option value="both">双重</option>
+                  </select>
+                  <span class="settings-ai-params-hint">
+                    控制 AI 意图分类（识别「创建任务」等意图）在哪条链路执行，避免同一条消息被分类两遍。
+                    用户说话：只在用户发言落库时分类，编排阶段跳过（默认，最省时间）。
+                    编排：只在编排阶段分类，用户发言落库时跳过。
+                    双重：两条链路都分类（与新增此配置前的行为一致）。
+                    「#」命令快路径不受此开关影响，始终执行。
+                  </span>
+                </label>
+
+                <div class="settings-ai-params-group-title">上下文与接口速度</div>
+                <div class="settings-ai-params-grid" :class="{ 'is-disabled': !agentParamsActive(orchestrationRequestDraft[group.modeKey]) }">
+                  <label class="settings-ai-params-item">
+                    <span class="settings-ai-params-item__label">世界书注入预算</span>
+                    <input
+                      v-model.number="orchestrationRequestDraft[group.paramsKey].ctxWorldBookBudget"
+                      class="input"
+                      type="number"
+                      min="0"
+                      max="200000"
+                      step="100"
+                      placeholder="默认沿用程序原始预算"
+                      :disabled="!agentParamsActive(orchestrationRequestDraft[group.modeKey])"
+                    />
+                    <span class="settings-ai-params-hint">本轮最多注入多少 token 的设定资料（常驻条目不计入预算）</span>
+                  </label>
+                  <label class="settings-ai-params-item">
+                    <span class="settings-ai-params-item__label">最近对话条数</span>
+                    <input
+                      v-model.number="orchestrationRequestDraft[group.paramsKey].ctxRecentTurns"
+                      class="input"
+                      type="number"
+                      min="1"
+                      max="50"
+                      step="1"
+                      placeholder="默认沿用程序原始条数"
+                      :disabled="!agentParamsActive(orchestrationRequestDraft[group.modeKey])"
+                    />
+                    <span class="settings-ai-params-hint">带进 prompt 的最近对话条数，越少越省 token</span>
+                  </label>
+                  <label class="settings-ai-params-item">
+                    <span class="settings-ai-params-item__label">接口超时（秒）</span>
+                    <input
+                      v-model.number="orchestrationRequestDraft[group.paramsKey].speedTimeoutSeconds"
+                      class="input"
+                      type="number"
+                      min="0"
+                      max="600"
+                      step="5"
+                      placeholder="默认 0（不限制）"
+                      :disabled="!agentParamsActive(orchestrationRequestDraft[group.modeKey])"
+                    />
+                    <span class="settings-ai-params-hint">这一步的模型请求超时上限</span>
+                  </label>
+                  <label class="settings-ai-params-item">
+                    <span class="settings-ai-params-item__label">失败重试次数</span>
+                    <input
+                      v-model.number="orchestrationRequestDraft[group.paramsKey].speedMaxRetries"
+                      class="input"
+                      type="number"
+                      min="0"
+                      max="5"
+                      step="1"
+                      placeholder="默认沿用程序原始值"
+                      :disabled="!agentParamsActive(orchestrationRequestDraft[group.modeKey])"
+                    />
+                    <span class="settings-ai-params-hint">这一步失败后重试几次（0 = 不重试，直接走兜底）</span>
+                  </label>
+                </div>
+                </div>
+              </div>
+
+              <div class="settings-prompt-tip">
+                *默认值均为程序当前设置（与改动前完全一致），留空表示沿用程序原始默认值。四个参数组各自独立，互不覆盖。
               </div>
             </div>
           </div>

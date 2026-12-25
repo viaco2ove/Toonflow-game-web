@@ -135,7 +135,7 @@ export async function resolveSessionOrchestration(triggerMessageId: number): Pro
     const pending = await consumePrefetchedOrchestration<SessionOrchestrationResult>(triggerMessageId);
     if (pending) {
       WebDebugLogUtil.log("[resolveSessionOrchestration] 复用预取结果", pending);
-      return normalizeSessionOrchestrationResult(pending);
+      return showAgentWarnings(normalizeSessionOrchestrationResult(pending));
     }
   }
 
@@ -144,7 +144,23 @@ export async function resolveSessionOrchestration(triggerMessageId: number): Pro
   const result = await getStore().api.orchestrateSession(sessionId);
   WebDebugLogUtil.log("[resolveSessionOrchestration] 实时请求编排结果", result);
 
-  return normalizeSessionOrchestrationResult(result);
+  return showAgentWarnings(normalizeSessionOrchestrationResult(result));
+}
+
+/**
+ * ★ 把后端下发的「中间 Agent 异常」提示显示出来。
+ *
+ * 后端只有在用户没勾「中间 agent 异常静默」时才会带上 agentWarnings，
+ * 这里统一转成顶部提示（文案里带「失败」，提示会一直留着等用户关闭）。
+ *
+ * @param result 编排结果
+ */
+function showAgentWarnings(result: SessionOrchestrationResult): SessionOrchestrationResult {
+  const warnings = Array.isArray(result?.agentWarnings) ? result.agentWarnings.filter(Boolean) : [];
+  if (warnings.length) {
+    getStore().state.notice = warnings.join("；");
+  }
+  return result;
 }
 
 /**

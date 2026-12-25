@@ -325,6 +325,8 @@ export interface SessionNarrativeResult {
   currentEventDigest?: RuntimeEventDigestItem | null;
   eventDigestWindow?: RuntimeEventDigestItem[];
   eventDigestWindowText?: string;
+  /** 中间 Agent 异常提示（事件进度 / 编排阶段意图分析 / 章节判定 / 编排师） */
+  agentWarnings?: string[];
 }
 
 export interface SessionOrchestrationResult {
@@ -343,6 +345,8 @@ export interface SessionOrchestrationResult {
   eventDigestWindowText?: string;
   /** 编排失败标识：后端 plan 实质为空时置 "orchestration_failed"，前端提示重新编排 */
   orchestrationError?: string | null;
+  /** 中间 Agent 异常提示（事件进度 / 编排阶段意图分析 / 章节判定 / 编排师） */
+  agentWarnings?: string[];
 }
 
 export interface InitChapterResult {
@@ -970,6 +974,46 @@ export interface StoryRuntimeConfig {
   fastSpeedChunkSize?: number | null;
   /** 极速专属：流式输出分片间隔毫秒（null = 沿用程序默认 30） */
   fastSpeedChunkDelayMs?: number | null;
+  /** 编排请求参数：参数模式（unset 不设置 / fast 极速 / balanced 均衡 / custom 自定义） */
+  eventProgressParamMode?: "unset" | "fast" | "balanced" | "custom";
+  /** 编排请求参数：事件进度检测的「上下文与接口速度」 */
+  eventProgressParams?: StoryAgentRequestParams;
+  /** 编排请求参数：编排阶段意图分析的参数模式 */
+  intentAnalysisParamMode?: "unset" | "fast" | "balanced" | "custom";
+  /** 编排请求参数：编排阶段意图分析的「上下文与接口速度」 */
+  intentAnalysisParams?: StoryAgentRequestParams;
+  /**
+   * 意图分类时机（默认 userSpeech = 用户说话）：
+   * 控制 AI 意图分类在用户说话（addMessage）/ 编排（orchestration）哪条链路执行，
+   * both = 两条链路都跑。# 命令快路径不受影响。
+   */
+  intentAnalysisTiming?: "userSpeech" | "orchestration" | "both";
+  /** 编排请求参数：章节判定的参数模式 */
+  chapterJudgeParamMode?: "unset" | "fast" | "balanced" | "custom";
+  /** 编排请求参数：章节判定的「上下文与接口速度」 */
+  chapterJudgeParams?: StoryAgentRequestParams;
+  /** 编排请求参数：编排师的参数模式 */
+  orchestratorParamMode?: "unset" | "fast" | "balanced" | "custom";
+  /** 编排请求参数：编排师的「上下文与接口速度」 */
+  orchestratorParams?: StoryAgentRequestParams;
+  /** 中间 agent 异常静默（默认 false = 不静默，出错时前端能看见提示） */
+  silentAgentErrors?: boolean;
+}
+
+/**
+ * 单个编排 Agent 的「上下文与接口速度」参数。
+ *
+ * 全部字段可传 null（表示"未设置"，沿用程序代码里的原始默认值）。
+ */
+export interface StoryAgentRequestParams {
+  /** 世界书注入预算（null = 沿用程序默认） */
+  ctxWorldBookBudget?: number | null;
+  /** 带进 prompt 的最近对话条数（null = 沿用程序默认） */
+  ctxRecentTurns?: number | null;
+  /** 接口超时秒数（null / 0 = 不限制） */
+  speedTimeoutSeconds?: number | null;
+  /** 失败重试次数（null = 沿用调用点原值） */
+  speedMaxRetries?: number | null;
 }
 
 /** 运行时配置（提示词配置页「模型调整」标签页读取） */
@@ -996,6 +1040,16 @@ export interface StoryRuntimeSettings extends StoryRuntimeConfig {
   fastSpeedTimeoutSeconds: number | null;
   fastSpeedChunkSize: number | null;
   fastSpeedChunkDelayMs: number | null;
+  eventProgressParamMode: "unset" | "fast" | "balanced" | "custom";
+  eventProgressParams: StoryAgentRequestParams;
+  intentAnalysisParamMode: "unset" | "fast" | "balanced" | "custom";
+  intentAnalysisParams: StoryAgentRequestParams;
+  intentAnalysisTiming: "userSpeech" | "orchestration" | "both";
+  chapterJudgeParamMode: "unset" | "fast" | "balanced" | "custom";
+  chapterJudgeParams: StoryAgentRequestParams;
+  orchestratorParamMode: "unset" | "fast" | "balanced" | "custom";
+  orchestratorParams: StoryAgentRequestParams;
+  silentAgentErrors: boolean;
 }
 
 export interface PromptItem {
