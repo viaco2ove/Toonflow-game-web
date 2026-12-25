@@ -2303,6 +2303,187 @@ a {
   overflow-y: auto;
 }
 
+/* ===== 模型调整 · AI 提示参数 ===== */
+
+/* 折叠 / 展开按钮 */
+.settings-ai-params-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.settings-ai-params-toggle__chevron {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  color: #7889a1;
+  transition: transform 0.15s ease;
+}
+
+.settings-ai-params-toggle__chevron.is-open {
+  transform: rotate(90deg);
+  color: #8553ff;
+}
+
+.settings-ai-params-body {
+  display: grid;
+  gap: 10px;
+}
+
+.settings-ai-params-group-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #2b3550;
+  padding-top: 2px;
+}
+
+/* 「?」说明按钮 */
+.settings-ai-params-help {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid #c9d4e8;
+  background: #f2f6fd;
+  color: #566b8c;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings-ai-params-help:hover {
+  border-color: #8553ff;
+  color: #8553ff;
+}
+
+/* 「?」说明面板 */
+.settings-ai-params-helpbox {
+  padding: 10px 12px;
+  border: 1px dashed #d8e0f0;
+  border-radius: 10px;
+  background: #f8faff;
+  display: grid;
+  gap: 6px;
+}
+
+.settings-ai-params-helpbox__title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #2b3550;
+}
+
+.settings-ai-params-helpbox__list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  color: #62748f;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-ai-params-helpbox__list b {
+  color: #2b3550;
+}
+
+/* 「AI 提示参数」里的子模块 */
+.settings-ai-params-module {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #e4eaf6;
+  border-radius: 12px;
+  background: #fbfcff;
+}
+
+.settings-ai-params-module-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-ai-params-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid #dfe8f6;
+  border-radius: 10px;
+  background: #f7f9fc;
+  cursor: pointer;
+}
+
+.settings-ai-params-switch input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #8553ff;
+  cursor: pointer;
+}
+
+.settings-ai-params-switch__label {
+  font-size: 14px;
+  font-weight: 800;
+  color: #2b3550;
+  white-space: nowrap;
+}
+
+.settings-ai-params-hint {
+  color: #7889a1;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-ai-params-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  transition: opacity 0.15s ease;
+}
+
+/* 极速模式开启：整组参数灰化不生效 */
+.settings-ai-params-grid.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.settings-ai-params-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #e4e9f2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.settings-ai-params-item__label {
+  font-size: 13px;
+  font-weight: 800;
+  color: #2b3550;
+}
+
+/* 参数模式下拉框：占满一行，便于阅读三项说明 */
+.settings-ai-params-item--mode {
+  margin-bottom: 10px;
+}
+
+.settings-ai-params-item--mode select {
+  width: 100%;
+}
+
 .settings-account-modal {
   width: min(92vw, 520px);
   margin: auto;

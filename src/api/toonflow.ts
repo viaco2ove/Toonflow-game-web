@@ -33,6 +33,7 @@ import type {
   SessionNarrativeResult,
   SessionOrchestrationResult,
   StoryRuntimeConfig,
+  StoryRuntimeSettings,
   StoryInitResult,
   StoryInfoResult,
   SessionItem,
@@ -604,6 +605,88 @@ export class ToonflowApi {
     );
   }
 
+  /**
+   * 玩家行动提示器（流式）。
+   *
+   * 用途：
+   * - 后端 /game/getPlayTips 已改成 NDJSON 流：模型边生成边推 tip 事件；
+   * - 这里消费 tip 事件，让 UI 一条一条出现提示，不用等 3 条全部生成完；
+   * - done 事件里的 tips 是权威结果，会覆盖前面收到的增量 tip。
+   */
+  async streamPlayTips(
+    sessionId: string,
+    onEvent: (event: StreamLinesEvent) => void | Promise<void>,
+  ): Promise<void> {
+    const controller = new AbortController();
+    let idleTimer = 0;
+    let timedOut = false;
+    const resetIdleTimer = () => {
+      if (idleTimer) {
+        window.clearTimeout(idleTimer);
+      }
+      idleTimer = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 23000);
+    };
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const authHeaders = this.headers();
+    if (authHeaders.Authorization) {
+      headers.Authorization = authHeaders.Authorization;
+    }
+    try {
+      const response = await fetch(this.url("/game/getPlayTips"), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ sessionId }),
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        let message = `HTTP ${response.status}`;
+        try {
+          message = (await response.text()) || message;
+        } catch {
+          // noop
+        }
+        throw new Error(message);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      resetIdleTimer();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        resetIdleTimer();
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          const text = line.trim();
+          if (!text) continue;
+          const event = JSON.parse(text) as StreamLinesEvent;
+          await onEvent(event);
+        }
+      }
+      const tail = buffer.trim();
+      if (tail) {
+        const event = JSON.parse(tail) as StreamLinesEvent;
+        await onEvent(event);
+      }
+    } catch (error) {
+      if (timedOut) {
+        throw new Error("提示流空闲超时");
+      }
+      throw error;
+    } finally {
+      if (idleTimer) {
+        window.clearTimeout(idleTimer);
+      }
+    }
+  }
+
   /** 方向2：AI 智能对齐（phase 语义匹配 + 重生成 eventSummary） */
   alignSession(sessionId: string) {
     return this.post<{
@@ -971,6 +1054,15 @@ export class ToonflowApi {
 
   saveStoryRuntimeConfig(payload: StoryRuntimeConfig) {
     return this.post<StoryRuntimeConfig>("/setting/saveStoryRuntimeConfig", payload);
+  }
+
+  /**
+   * 读取故事运行时配置（提示词配置页「模型调整」标签页）。
+   *
+   * 返回里的 AI 提示参数为 null 表示"跟随模型配置 / 程序默认值"。
+   */
+  getStoryRuntimeSettings() {
+    return this.post<StoryRuntimeSettings>("/setting/getStoryRuntimeSettings", {});
   }
 
   // ===== 模型组：保存/切换全部模型配置 =====

@@ -1,4 +1,4 @@
-﻿import {reactive, watch} from "vue";
+import {reactive, watch} from "vue";
 import {OrchestrationApiError, ToonflowApi} from "../api/toonflow";
 import {
   AiModelListMap,
@@ -39,6 +39,7 @@ import {
   StoryInitResult,
   StoryRole,
   StoryRuntimeConfig,
+  StoryRuntimeSettings,
   VoiceBindingDraft,
   VoiceMixItem,
   VoiceModelConfig,
@@ -1056,6 +1057,31 @@ function createToonflowStore() {
     settingsVoiceCloneConfigs: [] as ModelConfigItem[],
     settingsVoiceConfigs: [] as VoiceModelConfig[],
     settingsAiModelMap: [] as AiModelMapItem[],
+    /** 运行时配置（提示词配置页「模型调整」标签页用） */
+    storyRuntimeSettings: {
+      storyOrchestratorPayloadMode: "compact",
+      storyMemoryPayloadMode: "compact",
+      aiParamMode: "unset",
+      usePublicContextSpeed: false,
+      aiTemperature: null,
+      aiTopP: null,
+      aiReasoningEffort: null,
+      aiMaxRetries: null,
+      ctxSpeakerTurns: null,
+      ctxSpeakerChars: null,
+      ctxOtherRoleCount: null,
+      ctxWorldBookBudget: null,
+      speedTimeoutSeconds: null,
+      speedChunkSize: null,
+      speedChunkDelayMs: null,
+      fastCtxSpeakerTurns: null,
+      fastCtxSpeakerChars: null,
+      fastCtxOtherRoleCount: null,
+      fastCtxWorldBookBudget: null,
+      fastSpeedTimeoutSeconds: null,
+      fastSpeedChunkSize: null,
+      fastSpeedChunkDelayMs: null,
+    } as StoryRuntimeSettings,
     /** 模型组列表（设置页保存/切换用） */
     settingsModelGroups: [] as ModelGroupItem[],
     /** 当前应用的模型组 id（保存按钮默认覆盖对象） */
@@ -5225,13 +5251,14 @@ function createToonflowStore() {
     if (state.settingsPanelLoaded && !force) return;
     state.settingsPanelLoading = true;
     try {
-      const [configs, voiceConfigs, aiModelMap, prompts, textModelList, modelGroups] = await Promise.all([
+      const [configs, voiceConfigs, aiModelMap, prompts, textModelList, modelGroups, runtimeSettings] = await Promise.all([
         api.getModelConfigs().catch(() => []),
         api.getVoiceModels().catch(() => []),
         api.getAiModelMap().catch(() => []),
         api.getPrompts().catch(() => []),
         api.getAiModelList("text").catch(() => ({} as AiModelListMap)),
         api.getModelGroups().catch(() => [] as ModelGroupItem[]),
+        api.getStoryRuntimeSettings().catch(() => null),
       ]);
       state.settingsTextConfigs = configs.filter((item) => String(item.type || "").trim() === "text");
       state.settingsImageConfigs = configs.filter((item) => String(item.type || "").trim() === "image");
@@ -5244,6 +5271,9 @@ function createToonflowStore() {
       state.settingsModelGroups = modelGroups || [];
       state.settingsTextModelList = textModelList || {};
       state.storyPrompts = prompts.filter((item) => STORY_PROMPT_CODES.includes(item.code as (typeof STORY_PROMPT_CODES)[number]));
+      if (runtimeSettings) {
+        state.storyRuntimeSettings = runtimeSettings;
+      }
       state.settingsPanelLoaded = true;
     } catch (err) {
       state.notice = `加载设置失败: ${(err as Error).message}`;
@@ -5343,6 +5373,64 @@ function createToonflowStore() {
     } satisfies StoryRuntimeConfig);
     await ensureSettingsPanelData(true);
     state.notice = `记忆管理运行模式已切换为${storyMemoryPayloadMode === "advanced" ? "高级版" : "精简版"}`;
+  }
+
+  /**
+   * 保存「模型调整」标签页的 AI 提示参数。
+   *
+   * - 极速模式开启时，其余参数不会生效（后端也会忽略），这里照常保存，方便用户关掉极速后参数还在；
+   * - 传 null 表示"跟随模型配置 / 程序默认值"。
+   */
+  async function saveAiPromptParams(payload: StoryRuntimeConfig) {
+    try {
+      const saved = await api.saveStoryRuntimeConfig(payload);
+      if (saved) {
+        state.storyRuntimeSettings = { ...state.storyRuntimeSettings, ...saved } as StoryRuntimeSettings;
+      }
+      state.notice = "AI 提示参数已保存";
+      return true;
+    } catch (err) {
+      state.notice = `保存失败：${(err as Error)?.message || String(err)}`;
+      return false;
+    }
+  }
+
+  /**
+   * 保存「上下文与接口速度」参数。
+   *
+   * 传 null 表示"沿用程序默认值"。
+   */
+  async function saveContextSpeedParams(payload: StoryRuntimeConfig) {
+    try {
+      const saved = await api.saveStoryRuntimeConfig(payload);
+      if (saved) {
+        state.storyRuntimeSettings = { ...state.storyRuntimeSettings, ...saved } as StoryRuntimeSettings;
+      }
+      state.notice = "上下文与接口速度参数已保存";
+      return true;
+    } catch (err) {
+      state.notice = `保存失败：${(err as Error)?.message || String(err)}`;
+      return false;
+    }
+  }
+
+  /**
+   * 保存「AI 提示参数-上下文与接口速度」模块的参数（含参数模式）。
+   *
+   * 传 null 表示"沿用程序默认值"。
+   */
+  async function saveFastContextSpeedParams(payload: StoryRuntimeConfig) {
+    try {
+      const saved = await api.saveStoryRuntimeConfig(payload);
+      if (saved) {
+        state.storyRuntimeSettings = { ...state.storyRuntimeSettings, ...saved } as StoryRuntimeSettings;
+      }
+      state.notice = "AI 提示参数-上下文与接口速度已保存";
+      return true;
+    } catch (err) {
+      state.notice = `保存失败：${(err as Error)?.message || String(err)}`;
+      return false;
+    }
   }
 
   async function addManagedModelConfig(payload: ModelConfigPayload) {
@@ -8236,16 +8324,47 @@ function createToonflowStore() {
   /**
    * 玩家行动提示器：每次点 play-tip-fab 都拉新的 3 条。
    * 失败时不抛错（后端会兜底，前端 catch 仅写 notice）。
+   *
+   * 流式说明：
+   * - 后端 /game/getPlayTips 是 NDJSON 流，模型边生成边推 tip 事件；
+   * - onPartial 每收到一条就回调一次，UI 可以一条一条显示；
+   * - done 事件里的 tips 是权威结果，会覆盖前面收到的增量。
    */
-  async function fetchPlayTips(): Promise<string[]> {
+  async function fetchPlayTips(onPartial?: (tips: string[]) => void): Promise<string[]> {
     const sessionId = String(state.currentSessionId || "").trim();
     if (!sessionId) return [];
+    const collected: string[] = [];
+    const publish = (tips: string[]) => {
+      onPartial?.([...tips]);
+    };
     try {
-      const res = await api.getPlayTips(sessionId);
-      return Array.isArray(res?.tips) ? res.tips.filter(Boolean) : [];
+      await api.streamPlayTips(sessionId, async (event) => {
+        if (event.type === "tip") {
+          const text = String(event.data?.text || "").trim();
+          if (!text) return;
+          collected.push(text);
+          publish(collected);
+          return;
+        }
+        if (event.type === "done") {
+          const tips = Array.isArray(event.data?.tips)
+            ? event.data.tips.map((item) => String(item || "").trim()).filter(Boolean)
+            : [];
+          if (tips.length) {
+            collected.length = 0;
+            collected.push(...tips);
+            publish(collected);
+          }
+          return;
+        }
+        if (event.type === "error") {
+          throw new Error(String(event.data?.message || "获取提示失败"));
+        }
+      });
+      return collected;
     } catch (err) {
       state.notice = `获取提示失败：${err instanceof Error ? err.message : String(err)}`;
-      return [];
+      return collected;
     }
   }
 
@@ -8589,6 +8708,9 @@ function createToonflowStore() {
     saveStoryOrchestratorPayloadMode,
     storyMemoryPayloadMode,
     saveStoryMemoryPayloadMode,
+    saveAiPromptParams,
+    saveContextSpeedParams,
+    saveFastContextSpeedParams,
     settingsRecommendedModel,
     settingsModelAdvisory,
     currentStoryPromptValue,

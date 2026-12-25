@@ -3208,7 +3208,10 @@ async function refreshPlayTips() {
   if (tipsLoading.value) return;
   tipsLoading.value = true;
   try {
-    const tips = await store.fetchPlayTips();
+    // 流式：后端每闭合一条提示就回调一次，这里一条一条显示，用户可以提前点已到的提示。
+    const tips = await store.fetchPlayTips((partial) => {
+      if (partial.length) tipOptions.value = partial;
+    });
     tipOptions.value = tips.length ? tips : defaultTipOptions();
   } catch {
     tipOptions.value = defaultTipOptions();
@@ -6551,7 +6554,6 @@ onBeforeUnmount(() => {
           :key="option"
           type="button"
           class="play-tip-option"
-          :disabled="tipsLoading"
           @click="pickTip(option)"
         ><span class="marquee-container"><span class="marquee-content">{{ option }}</span></span></button>
         <button type="button" class="play-tip-back" @click="toggleTipsMode">返回</button>

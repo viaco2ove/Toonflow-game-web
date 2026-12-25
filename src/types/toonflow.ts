@@ -649,7 +649,7 @@ export interface AiTokenUsageStatsItem {
 }
 
 export interface StreamLinesEvent {
-  type: "start" | "delta" | "sentence" | "done" | "error";
+  type: "start" | "delta" | "sentence" | "tip" | "done" | "error";
   data?: Record<string, unknown> | null;
 }
 
@@ -930,6 +930,72 @@ export interface PluginInstallResult {
 export interface StoryRuntimeConfig {
   storyOrchestratorPayloadMode?: "compact" | "advanced";
   storyMemoryPayloadMode?: "compact" | "advanced";
+  /** 上下文与接口速度的参数模式（unset 不设置 / fast 极速 / personalized 个性化） */
+  aiParamMode?: "unset" | "fast" | "personalized";
+  /** 是否启用「公共上下文与接口速度」这组配置（默认 false = 各 Agent 仍用程序原始默认值） */
+  usePublicContextSpeed?: boolean;
+  /** 温度（null = 跟随模型配置，程序默认 0.3） */
+  aiTemperature?: number | null;
+  /** topP（null = 跟随模型配置，程序默认 0.5） */
+  aiTopP?: number | null;
+  /** 思考强度（null = 跟随模型配置） */
+  aiReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | null;
+  /** 角色发言失败重试次数（null = 沿用程序默认 0） */
+  aiMaxRetries?: number | null;
+  /** 角色发言带进 prompt 的最近对话条数（null = 沿用程序默认 5） */
+  ctxSpeakerTurns?: number | null;
+  /** 角色发言上下文字符上限（null = 沿用程序默认 520） */
+  ctxSpeakerChars?: number | null;
+  /** 同场其他角色数量上限（null = 沿用程序默认 4） */
+  ctxOtherRoleCount?: number | null;
+  /** 世界书注入字符预算（null = 沿用程序默认 2000） */
+  ctxWorldBookBudget?: number | null;
+  /** 文本模型接口超时秒数（null = 沿用程序默认 0 = 不限制） */
+  speedTimeoutSeconds?: number | null;
+  /** 流式输出分片字数（null = 沿用程序默认 12） */
+  speedChunkSize?: number | null;
+  /** 流式输出分片间隔毫秒（null = 沿用程序默认 30） */
+  speedChunkDelayMs?: number | null;
+  /** 极速专属：发言上下文条数（null = 沿用快档默认 2） */
+  fastCtxSpeakerTurns?: number | null;
+  /** 极速专属：发言上下文字符上限（null = 沿用快档默认 180） */
+  fastCtxSpeakerChars?: number | null;
+  /** 极速专属：同场角色数量上限（null = 沿用快档默认 0） */
+  fastCtxOtherRoleCount?: number | null;
+  /** 极速专属：世界书注入预算（null = 沿用快档默认 800） */
+  fastCtxWorldBookBudget?: number | null;
+  /** 极速专属：接口超时秒数（null = 沿用程序默认 0 = 不限制） */
+  fastSpeedTimeoutSeconds?: number | null;
+  /** 极速专属：流式输出分片字数（null = 沿用程序默认 12） */
+  fastSpeedChunkSize?: number | null;
+  /** 极速专属：流式输出分片间隔毫秒（null = 沿用程序默认 30） */
+  fastSpeedChunkDelayMs?: number | null;
+}
+
+/** 运行时配置（提示词配置页「模型调整」标签页读取） */
+export interface StoryRuntimeSettings extends StoryRuntimeConfig {
+  storyOrchestratorPayloadMode: "compact" | "advanced";
+  storyMemoryPayloadMode: "compact" | "advanced";
+  aiParamMode: "unset" | "fast" | "personalized";
+  usePublicContextSpeed: boolean;
+  aiTemperature: number | null;
+  aiTopP: number | null;
+  aiReasoningEffort: "none" | "minimal" | "low" | "medium" | "high" | null;
+  aiMaxRetries: number | null;
+  ctxSpeakerTurns: number | null;
+  ctxSpeakerChars: number | null;
+  ctxOtherRoleCount: number | null;
+  ctxWorldBookBudget: number | null;
+  speedTimeoutSeconds: number | null;
+  speedChunkSize: number | null;
+  speedChunkDelayMs: number | null;
+  fastCtxSpeakerTurns: number | null;
+  fastCtxSpeakerChars: number | null;
+  fastCtxOtherRoleCount: number | null;
+  fastCtxWorldBookBudget: number | null;
+  fastSpeedTimeoutSeconds: number | null;
+  fastSpeedChunkSize: number | null;
+  fastSpeedChunkDelayMs: number | null;
 }
 
 export interface PromptItem {
