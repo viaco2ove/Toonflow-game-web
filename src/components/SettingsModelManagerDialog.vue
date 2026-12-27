@@ -260,6 +260,8 @@ const form = reactive({
   // 语音合成「分段」配置：punctuation=按标点符号 / chars=按字数（默认按标点符号、100 字）
   segmentMode: "punctuation" as "punctuation" | "chars",
   segmentChars: 100,
+  // 语音合成「调用模式」：stream=流式（边合成边播）/ non_stream=非流式（默认）
+  callMode: "non_stream" as "stream" | "non_stream",
   // 向量模型维度（仅 configType=embedding 有意义）
   dim: 512,
 });
@@ -336,6 +338,18 @@ const shouldShowModelType = computed(() => props.configType !== "image" && model
 const shouldShowTokenPricing = computed(() => props.configType === "text");
 // 语音合成（tts）类型才显示「分段」配置（按标点符号/按字数）
 const shouldShowSegmentConfig = computed(() => props.configType === "voice" && form.modelType === "tts");
+/**
+ * 是否显示「调用模式」下拉
+ *
+ * 只有真正支持流式输出的组合才显示：小米 mimo-v2.5-tts（预置音色）。
+ * 音色设计（voicedesign）/ 音色复刻（voiceclone）官方流式尚未上线（一次性返回），
+ * 显示出来反而误导用户，所以这里直接不显示。
+ */
+const shouldShowCallMode = computed(() =>
+  shouldShowSegmentConfig.value
+  && String(form.manufacturer || "").trim().toLowerCase() === "xiaomimimo"
+  && String(form.model || "").trim().toLowerCase() === "mimo-v2.5-tts",
+);
 const usesLocalAvatarMatting = computed(() => props.slotKey === "storyAvatarMattingModel" && isLocalAvatarMattingManufacturer(form.manufacturer));
 const usesMossTtsNano = computed(() => isMossTtsNanoManufacturer(form.manufacturer));
 const usesQwen060 = computed(() => isQwen060Manufacturer(form.manufacturer));
@@ -1063,6 +1077,8 @@ function openCreate() {
   // 新增时分段配置给默认值：按标点符号 / 100 字
   form.segmentMode = "punctuation";
   form.segmentChars = 100;
+  // 新增时调用模式默认非流式（存量行为不变）
+  form.callMode = "non_stream";
   // 向量模型维度：按默认模型取（512）
   form.dim = defaultEmbeddingDimFor(form.model);
   localAvatarMattingStatus.value = null;
@@ -1099,6 +1115,8 @@ function openEdit(row: ModelConfigItem) {
   // 回填分段配置：未配置（空/null）时显示默认值「按标点符号 / 100 字」
   form.segmentMode = row.segmentMode === "chars" ? "chars" : "punctuation";
   form.segmentChars = normalizeSegmentCharsInput(row.segmentChars);
+  // 回填调用模式：未配置（空/null）按非流式显示
+  form.callMode = row.callMode === "stream" ? "stream" : "non_stream";
   // 回填向量维度：存量配置没写维度时按模型名兜底（老配置只有 m3e-small 一种）
   form.dim = Number(row.dim) > 0 ? Math.round(Number(row.dim)) : defaultEmbeddingDimFor(form.model);
   localAvatarMattingStatus.value = null;
@@ -1150,6 +1168,8 @@ async function submitEditor() {
         // 分段配置：仅语音合成（tts）类型提交；其他类型传 null 清掉残留值
         segmentMode: shouldShowSegmentConfig.value ? form.segmentMode : null,
         segmentChars: shouldShowSegmentConfig.value ? normalizeSegmentCharsInput(form.segmentChars) : null,
+        // 调用模式：仅支持流式的组合提交；其他类型传 null 清掉残留值
+        callMode: shouldShowCallMode.value ? form.callMode : null,
         // 向量维度：仅 embedding 类型提交；其他类型传 null 清掉残留值
         dim: props.configType === "embedding" ? Math.round(Number(form.dim)) : null,
       });
@@ -1179,6 +1199,8 @@ async function submitEditor() {
         // 分段配置：仅语音合成（tts）类型提交；其他类型传 null 清掉残留值
         segmentMode: shouldShowSegmentConfig.value ? form.segmentMode : null,
         segmentChars: shouldShowSegmentConfig.value ? normalizeSegmentCharsInput(form.segmentChars) : null,
+        // 调用模式：仅支持流式的组合提交；其他类型传 null 清掉残留值
+        callMode: shouldShowCallMode.value ? form.callMode : null,
         // 向量维度：仅 embedding 类型提交；其他类型传 null 清掉残留值
         dim: props.configType === "embedding" ? Math.round(Number(form.dim)) : null,
       });
@@ -1505,6 +1527,19 @@ async function confirmBinding() {
           </div>
           <div class="settings-field-hint">
             {{ form.segmentMode === "chars" ? `文本攒到 ${normalizeSegmentCharsInput(form.segmentChars)} 字左右合成一次；默认 100 字。` : "每个标点句单独合成一次（默认）。" }}
+          </div>
+        </div>
+        <!-- 语音合成调用模式：只有真正支持流式的组合（小米 mimo-v2.5-tts）才显示 -->
+        <div v-if="shouldShowCallMode" class="field">
+          <label>调用模式</label>
+          <select v-model="form.callMode" class="select">
+            <option value="non_stream">非流式</option>
+            <option value="stream">流式</option>
+          </select>
+          <div class="settings-field-hint">
+            {{ form.callMode === "stream"
+              ? "边合成边播放：收到第一块音频就开始出声，首包更快（长台词体感最明显）；总合成时长不变，需要浏览器持续播放，失败会自动回落非流式。"
+              : "整段合成完成后一次性返回音频（默认，最稳）。" }}
           </div>
         </div>
         <div v-if="usesLocalAvatarMatting" class="field">
