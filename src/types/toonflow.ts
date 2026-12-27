@@ -1000,6 +1000,10 @@ export interface StoryRuntimeConfig {
   orchestratorParamMode?: "unset" | "fast" | "balanced" | "custom";
   /** 编排请求参数：编排师的「上下文与接口速度」 */
   orchestratorParams?: StoryAgentRequestParams;
+  /** 角色发言参数：参数模式（unset 不设置 / fast 极速 / balanced 均衡 / custom 自定义） */
+  speakerParamMode?: "unset" | "fast" | "balanced" | "custom";
+  /** 角色发言参数：「上下文与接口速度」+ 其他角色关键信息条数 */
+  speakerParams?: StorySpeakerRequestParams;
   /** 中间 agent 异常静默（默认 false = 不静默，出错时前端能看见提示） */
   silentAgentErrors?: boolean;
 }
@@ -1053,7 +1057,36 @@ export interface StoryRuntimeSettings extends StoryRuntimeConfig {
   chapterJudgeParams: StoryAgentRequestParams;
   orchestratorParamMode: "unset" | "fast" | "balanced" | "custom";
   orchestratorParams: StoryAgentRequestParams;
+  speakerParamMode: "unset" | "fast" | "balanced" | "custom";
+  speakerParams: StorySpeakerRequestParams;
   silentAgentErrors: boolean;
+}
+
+/**
+ * 角色发言器的「请求参数」。
+ *
+ * 与 StoryAgentRequestParams 分开建接口的原因：
+ * 多了 ctxSpeakerTurns / ctxSpeakerChars / ctxOtherRoleCount / ctxOtherRoleKeyInfoCount
+ * 与召回预算档位，字段结构不同，不能塞进同一组 UI 渲染循环。
+ * 所有字段可传 null（= 未设置，沿用程序原始默认值）。
+ */
+export interface StorySpeakerRequestParams {
+  /** 带进 prompt 的最近对话条数（null = 沿用程序默认） */
+  ctxSpeakerTurns?: number | null;
+  /** 每轮对话的字符上限（null = 沿用程序默认） */
+  ctxSpeakerChars?: number | null;
+  /** 同场其他可见角色数量上限（null = 沿用程序默认） */
+  ctxOtherRoleCount?: number | null;
+  /** [其他角色关键信息] 条数上限（null = 沿用程序默认 8） */
+  ctxOtherRoleKeyInfoCount?: number | null;
+  /** 世界书注入预算（null = 沿用程序默认） */
+  ctxWorldBookBudget?: number | null;
+  /** 角色记忆召回预算档位（null = 沿用原有路由档位；off 仍会在会话开关打开时召回最小档） */
+  speakerRecallBudget?: "off" | "onCompact" | "onStandard" | null;
+  /** 接口超时秒数（null / 0 = 不限制） */
+  speedTimeoutSeconds?: number | null;
+  /** 失败重试次数（null = 沿用调用点原值） */
+  speedMaxRetries?: number | null;
 }
 
 export interface PromptItem {

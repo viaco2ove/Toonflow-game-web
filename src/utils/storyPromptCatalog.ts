@@ -25,9 +25,31 @@ export const STORY_PROMPT_META: Record<string, StoryPromptMeta> = {
     agentLabel: "story_orchestrator_advanced",
     tsLabel: "src/agents/story/orchestrator/index.ts",
   },
+  // ★ 极速 / 均衡档专用正文：与所属 Agent 同一个 TS 入口文件，只是换了一份提示词
+  //   （只有「模型调整 → 对应参数组」选了极速/均衡才会读到，见 NarrativeOrchestrator）
+  "story-orchestrator-fast": {
+    code: "story-orchestrator-fast",
+    agentLabel: "story_orchestrator_fast",
+    tsLabel: "src/agents/story/orchestrator/index.ts",
+  },
+  "story-orchestrator-balanced": {
+    code: "story-orchestrator-balanced",
+    agentLabel: "story_orchestrator_balanced",
+    tsLabel: "src/agents/story/orchestrator/index.ts",
+  },
   "story-speaker": {
     code: "story-speaker",
     agentLabel: "story_speaker",
+    tsLabel: "src/agents/story/speaker/index.ts",
+  },
+  "story-speaker-fast": {
+    code: "story-speaker-fast",
+    agentLabel: "story_speaker_fast",
+    tsLabel: "src/agents/story/speaker/index.ts",
+  },
+  "story-speaker-balanced": {
+    code: "story-speaker-balanced",
+    agentLabel: "story_speaker_balanced",
     tsLabel: "src/agents/story/speaker/index.ts",
   },
   "story-memory": {

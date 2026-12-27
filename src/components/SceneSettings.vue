@@ -95,11 +95,12 @@ const storyPromptRows = computed(() =>
       isCurrentOrchestratorPrompt,
       inactiveOrchestratorPrompt,
       statusLabel: isCustom ? "自定义" : "默认值",
-      tipText: inactiveOrchestratorPrompt
-        ? "*当前未生效；切换编排师运行模式后才会使用这条提示词"
-        : isCustom
-          ? "*当前使用自定义提示词，点击重置将恢复默认值"
-          : "*当前使用默认值，编辑后将保存为自定义值",
+      tipText: variantInactiveTip(prompt.code)
+        || (inactiveOrchestratorPrompt
+          ? "*当前未生效；切换编排师运行模式后才会使用这条提示词"
+          : isCustom
+            ? "*当前使用自定义提示词，点击重置将恢复默认值"
+            : "*当前使用默认值，编辑后将保存为自定义值"),
     };
   }),
 );
@@ -410,6 +411,21 @@ const ORCHESTRATION_AGENT_GROUPS = [
   },
 ];
 
+/**
+ * 角色发言器的参数组配置。
+ *
+ * ★ 不塞进 ORCHESTRATION_AGENT_GROUPS 的原因：字段结构不同
+ * （角色发言有对话条数 / 字符上限 / 其他角色数量 / 关键信息条数 / 召回预算档位），
+ * 塞进通用循环会让网格渲染错位，所以单独一张卡片、单独一段模板。
+ */
+const SPEAKER_PARAM_GROUP = {
+  key: "speaker" as const,
+  label: "角色发言参数",
+  modeKey: "speakerParamMode" as const,
+  paramsKey: "speakerParams" as const,
+  hint: "决定「这一轮谁说、说什么」的那一步 AI，也就是真正生成台词的那次调用。",
+};
+
 /** 编排请求参数的草稿（每组：参数模式 + 上下文与接口速度）。 */
 const orchestrationRequestDraft = reactive({
   eventProgressParamMode: "unset" as AgentParamMode,
@@ -442,9 +458,51 @@ const orchestrationRequestDraft = reactive({
     speedTimeoutSeconds: null as number | null,
     speedMaxRetries: null as number | null,
   },
+  /** 角色发言参数：参数模式 */
+  speakerParamMode: "unset" as AgentParamMode,
+  /** 角色发言参数：上下文与接口速度 + 其他角色关键信息条数 + 召回预算档位 */
+  speakerParams: {
+    ctxSpeakerTurns: null as number | null,
+    ctxSpeakerChars: null as number | null,
+    ctxOtherRoleCount: null as number | null,
+    ctxOtherRoleKeyInfoCount: null as number | null,
+    ctxWorldBookBudget: null as number | null,
+    speakerRecallBudget: null as "off" | "onCompact" | "onStandard" | null,
+    speedTimeoutSeconds: null as number | null,
+    speedMaxRetries: null as number | null,
+  },
   /** 中间 agent 异常静默（默认不勾选 = 出错时前端能看见提示） */
   silentAgentErrors: false,
 });
+
+/**
+ * 极速 / 均衡档专用提示词的「当前未生效」提示。
+ *
+ * 背景：极速版、均衡版正文是**同一 Agent 的另一种写法**，只有对应参数组切到
+ * 极速 / 均衡时才被读取（见后端 NarrativeOrchestrator 的 resolve*PromptVariant）；
+ * 参数组为 unset（不设参数）时用的是通用提示词。若不提示，用户改了极速正文
+ * 却在 unset 下试玩，会以为改动没生效。
+ *
+ * 判定依据是页面里的参数草稿：用户改了下拉但没保存时，提示也随之变化，符合直觉。
+ *
+ * @param code 提示词 code
+ * @returns 需要提示时返回文案，否则返回空串
+ */
+function variantInactiveTip(code: string): string {
+  // 提示词 code → [参数模式字段, 该正文生效所需模式, 模式中文名]
+  const variantMap: Record<string, [keyof typeof orchestrationRequestDraft, AgentParamMode, string]> = {
+    "story-orchestrator-fast": ["orchestratorParamMode", "fast", "极速"],
+    "story-orchestrator-balanced": ["orchestratorParamMode", "balanced", "均衡"],
+    "story-speaker-fast": ["speakerParamMode", "fast", "极速"],
+    "story-speaker-balanced": ["speakerParamMode", "balanced", "均衡"],
+  };
+  const entry = variantMap[code];
+  if (!entry) return "";
+  const [modeKey, requiredMode, modeLabel] = entry;
+  const currentMode = String((orchestrationRequestDraft as any)[modeKey] || "unset");
+  if (currentMode === requiredMode) return "";
+  return `*当前未生效；只有对应参数组选择「${modeLabel}」时才会使用这条提示词`;
+}
 
 /** 把后端运行时配置同步到编排请求参数草稿 */
 function syncOrchestrationRequestDraft() {
@@ -461,6 +519,18 @@ function syncOrchestrationRequestDraft() {
   }
   orchestrationRequestDraft.intentAnalysisTiming = (settings as any).intentAnalysisTiming || "userSpeech";
   orchestrationRequestDraft.silentAgentErrors = Boolean(settings.silentAgentErrors);
+  // ★ 角色发言参数单独同步：字段与编排 Agent 不同构，不能塞进上面的循环
+  const speakerSettings = settings as any;
+  orchestrationRequestDraft.speakerParamMode = speakerSettings.speakerParamMode ?? "unset";
+  const speakerParams = speakerSettings.speakerParams || {};
+  orchestrationRequestDraft.speakerParams.ctxSpeakerTurns = speakerParams.ctxSpeakerTurns ?? null;
+  orchestrationRequestDraft.speakerParams.ctxSpeakerChars = speakerParams.ctxSpeakerChars ?? null;
+  orchestrationRequestDraft.speakerParams.ctxOtherRoleCount = speakerParams.ctxOtherRoleCount ?? null;
+  orchestrationRequestDraft.speakerParams.ctxOtherRoleKeyInfoCount = speakerParams.ctxOtherRoleKeyInfoCount ?? null;
+  orchestrationRequestDraft.speakerParams.ctxWorldBookBudget = speakerParams.ctxWorldBookBudget ?? null;
+  orchestrationRequestDraft.speakerParams.speakerRecallBudget = speakerParams.speakerRecallBudget ?? null;
+  orchestrationRequestDraft.speakerParams.speedTimeoutSeconds = speakerParams.speedTimeoutSeconds ?? null;
+  orchestrationRequestDraft.speakerParams.speedMaxRetries = speakerParams.speedMaxRetries ?? null;
 }
 
 /**
@@ -506,6 +576,18 @@ async function saveOrchestrationRequestParams() {
       speedTimeoutSeconds: toNumberOrNull(orchestrationRequestDraft.orchestratorParams.speedTimeoutSeconds),
       speedMaxRetries: toNumberOrNull(orchestrationRequestDraft.orchestratorParams.speedMaxRetries),
     },
+    // ★ 角色发言参数：只有本档位真的生效才提交数值，否则一律 null（=沿用程序默认）
+    speakerParamMode: orchestrationRequestDraft.speakerParamMode,
+    speakerParams: {
+      ctxSpeakerTurns: toNumberOrNull(orchestrationRequestDraft.speakerParams.ctxSpeakerTurns),
+      ctxSpeakerChars: toNumberOrNull(orchestrationRequestDraft.speakerParams.ctxSpeakerChars),
+      ctxOtherRoleCount: toNumberOrNull(orchestrationRequestDraft.speakerParams.ctxOtherRoleCount),
+      ctxOtherRoleKeyInfoCount: toNumberOrNull(orchestrationRequestDraft.speakerParams.ctxOtherRoleKeyInfoCount),
+      ctxWorldBookBudget: toNumberOrNull(orchestrationRequestDraft.speakerParams.ctxWorldBookBudget),
+      speakerRecallBudget: orchestrationRequestDraft.speakerParams.speakerRecallBudget || null,
+      speedTimeoutSeconds: toNumberOrNull(orchestrationRequestDraft.speakerParams.speedTimeoutSeconds),
+      speedMaxRetries: toNumberOrNull(orchestrationRequestDraft.speakerParams.speedMaxRetries),
+    },
     silentAgentErrors: orchestrationRequestDraft.silentAgentErrors,
   });
   syncOrchestrationRequestDraft();
@@ -543,6 +625,18 @@ async function resetOrchestrationRequestParams() {
       speedTimeoutSeconds: null,
       speedMaxRetries: null,
     },
+    // 角色发言参数回到「不设置」：全部留空 = 完全沿用程序原始默认值
+    speakerParamMode: "unset",
+    speakerParams: {
+      ctxSpeakerTurns: null,
+      ctxSpeakerChars: null,
+      ctxOtherRoleCount: null,
+      ctxOtherRoleKeyInfoCount: null,
+      ctxWorldBookBudget: null,
+      speakerRecallBudget: null,
+      speedTimeoutSeconds: null,
+      speedMaxRetries: null,
+    },
     silentAgentErrors: false,
   });
   syncOrchestrationRequestDraft();
@@ -551,12 +645,13 @@ async function resetOrchestrationRequestParams() {
 /** 编排请求参数卡片是否展开，默认折叠 */
 const orchestrationRequestExpanded = ref(false);
 
-/** 四个参数组各自的展开状态（默认全部折叠，点击组标题展开） */
+/** 五个参数组各自的展开状态（默认全部折叠，点击组标题展开） */
 const agentGroupExpanded = reactive<Record<string, boolean>>({
   eventProgress: false,
   intentAnalysis: false,
   chapterJudge: false,
   orchestrator: false,
+  speaker: false,
 });
 
 /** 切换某个参数组的展开/折叠状态 */
@@ -574,7 +669,8 @@ function toggleAgentGroup(key: string) {
  * - 不设置 → 只有手动填了参数值才显示「已自定义」，否则不显示（= 跟随默认）
  */
 function agentGroupBadge(key: string): string {
-  const group = ORCHESTRATION_AGENT_GROUPS.find((item) => item.key === key);
+  // 角色发言组不在 ORCHESTRATION_AGENT_GROUPS 里，这里一起查
+  const group = [...ORCHESTRATION_AGENT_GROUPS, SPEAKER_PARAM_GROUP].find((item) => item.key === key);
   if (!group) return "";
   const draft = orchestrationRequestDraft as any;
   const mode = String(draft[group.modeKey] || "unset");
@@ -1547,8 +1643,164 @@ watch(
                 </div>
               </div>
 
+              <!-- ★ 角色发言参数（单独一张卡片：字段结构与四个编排 Agent 不同） -->
+              <div class="settings-ai-params-module">
+                <div class="settings-ai-params-module-head">
+                  <button
+                    class="settings-ai-params-toggle"
+                    type="button"
+                    :aria-expanded="agentGroupExpanded.speaker"
+                    @click="toggleAgentGroup('speaker')"
+                  >
+                    <span class="settings-ai-params-toggle__chevron" :class="{ 'is-open': agentGroupExpanded.speaker }">▸</span>
+                    <span class="settings-ai-params-group-title">{{ SPEAKER_PARAM_GROUP.label }}</span>
+                  </button>
+                  <span v-if="agentGroupBadge('speaker')" class="settings-prompt-status custom">{{ agentGroupBadge('speaker') }}</span>
+                </div>
+
+                <div v-show="agentGroupExpanded.speaker">
+                  <label class="settings-ai-params-item settings-ai-params-item--mode">
+                    <span class="settings-ai-params-item__label">参数模式</span>
+                    <select v-model="orchestrationRequestDraft.speakerParamMode" class="input">
+                      <option value="unset">不设置（跟随「使用公共配置」）</option>
+                      <option value="fast">极速</option>
+                      <option value="balanced">均衡</option>
+                      <option value="custom">自定义</option>
+                    </select>
+                    <span class="settings-ai-params-hint">
+                      {{ SPEAKER_PARAM_GROUP.hint }}
+                      不设置：完全沿用程序原始设置（含原有提示词），与改动前逐字节一致。
+                      极速：最紧的上下文 + 专用极速提示词 + 删纯冗余段落，追求更快；不确定谁说话时仍会自动路由，不影响高风险角色。
+                      均衡：只删纯冗余、保留完整角色档案与用户参数，速度基本不变，更准；深度回忆需在会话内开启「查历史」。
+                      自定义：完全用下面这组参数；留空表示沿用程序原始默认值。
+                    </span>
+                  </label>
+
+                  <div class="settings-ai-params-group-title">上下文与接口速度</div>
+                  <div
+                    class="settings-ai-params-grid"
+                    :class="{ 'is-disabled': !agentParamsActive(orchestrationRequestDraft.speakerParamMode) }"
+                  >
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">最近对话条数</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.ctxSpeakerTurns"
+                        class="input"
+                        type="number"
+                        min="1"
+                        max="20"
+                        step="1"
+                        placeholder="默认沿用程序原始条数"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">带进 prompt 的最近对话条数，越少越省 token（别小于 2，否则角色接不上话）</span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">每轮对话字符上限</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.ctxSpeakerChars"
+                        class="input"
+                        type="number"
+                        min="40"
+                        max="2000"
+                        step="20"
+                        placeholder="默认沿用程序原始上限"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">每条历史对话最多保留多少字，超出截断</span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">同场其他角色数量</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.ctxOtherRoleCount"
+                        class="input"
+                        type="number"
+                        min="0"
+                        max="20"
+                        step="1"
+                        placeholder="默认沿用程序原始数量"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">[其他可见角色] 列表里最多列几个名字</span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">其他角色关键信息条数</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.ctxOtherRoleKeyInfoCount"
+                        class="input"
+                        type="number"
+                        min="0"
+                        max="20"
+                        step="1"
+                        placeholder="默认 8 条"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">[其他角色关键信息] 最多给几条角色的完整档案（极速档超出部分只留一句话）</span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">世界书注入预算</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.ctxWorldBookBudget"
+                        class="input"
+                        type="number"
+                        min="0"
+                        max="200000"
+                        step="100"
+                        placeholder="默认沿用程序原始预算"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">本轮最多注入多少 token 的设定资料</span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">角色记忆召回预算</span>
+                      <select
+                        v-model="orchestrationRequestDraft.speakerParams.speakerRecallBudget"
+                        class="input"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      >
+                        <option :value="null">默认（跟随原有路由档位）</option>
+                        <option value="off">最小档（3 条 / 200 字）</option>
+                        <option value="onCompact">紧凑档（3 条 / 200 字 / 400 预算）</option>
+                        <option value="onStandard">标准档（5 条 / 300 字 / 500 预算）</option>
+                      </select>
+                      <span class="settings-ai-params-hint">
+                        只是召回配额档位，不代表开关：是否真召回仍由会话内「查历史」开关决定。
+                      </span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">接口超时（秒）</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.speedTimeoutSeconds"
+                        class="input"
+                        type="number"
+                        min="0"
+                        max="600"
+                        step="5"
+                        placeholder="留空 = 不覆盖"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">只作「别无限等」的兜底，压太小会把本来能拿到的台词判成失败</span>
+                    </label>
+                    <label class="settings-ai-params-item">
+                      <span class="settings-ai-params-item__label">失败重试次数</span>
+                      <input
+                        v-model.number="orchestrationRequestDraft.speakerParams.speedMaxRetries"
+                        class="input"
+                        type="number"
+                        min="0"
+                        max="5"
+                        step="1"
+                        placeholder="默认沿用程序原始值"
+                        :disabled="!agentParamsActive(orchestrationRequestDraft.speakerParamMode)"
+                      />
+                      <span class="settings-ai-params-hint">这一步失败后重试几次（0 = 不重试，直接走兜底）</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
               <div class="settings-prompt-tip">
-                *默认值均为程序当前设置（与改动前完全一致），留空表示沿用程序原始默认值。四个参数组各自独立，互不覆盖。
+                *默认值均为程序当前设置（与改动前完全一致），留空表示沿用程序原始默认值。五个参数组各自独立，互不覆盖。
               </div>
             </div>
           </div>

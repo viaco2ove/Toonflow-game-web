@@ -971,7 +971,13 @@ const STORY_ORCHESTRATOR_PAYLOAD_OPTIONS = [
 const STORY_PROMPT_CODES = [
   "story-orchestrator-compact",
   "story-orchestrator-advanced",
+  // 极速 / 均衡档专用正文：与上面的 compact/advanced 一样属于同一 Agent 的不同写法，
+  // 只有「模型调整 → 对应参数组」选到极速/均衡时才生效。漏登记会导致后端返回了也被前端过滤掉。
+  "story-orchestrator-fast",
+  "story-orchestrator-balanced",
   "story-speaker",
+  "story-speaker-fast",
+  "story-speaker-balanced",
   "story-memory",
   "story-chapter",
   "story-event-progress",
