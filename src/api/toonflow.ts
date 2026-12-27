@@ -471,8 +471,18 @@ export class ToonflowApi {
     }>("/game/updateWorldClockMode", payload);
   }
 
-  deleteSession(sessionId: string) {
-    return this.post<boolean>("/game/deleteSession", {
+  /**
+   * 会话级「深度回忆」开关：开启后角色发言会翻查更早的角色专属记忆。
+   * 只影响"查多深"（配额/候选上限），不影响说话人与提示词结构。
+   */
+  updateSpeakerRecallMode(payload: { sessionId: string; enabled: boolean }) {
+    return this.post<{ enabled: boolean; updatedAt: number }>(
+      "/game/updateSpeakerRecallMode",
+      payload,
+    );
+  }
+
+  deleteSession(sessionId: string) {    return this.post<boolean>("/game/deleteSession", {
       sessionId,
     });
   }
@@ -1180,6 +1190,14 @@ export class ToonflowApi {
 
   testImageModel(payload: { modelName?: string; apiKey: string; baseURL?: string; manufacturer: string }) {
     return this.post<string>("/other/testImage", payload);
+  }
+
+  /** 向量模型测试：返回一段人可读的测试报告（维度 / 耗时 / 相似度 / 判定） */
+  testEmbeddingModel(payload: { model?: string; dim?: number }) {
+    return this.post<string>("/other/testEmbedding", {
+      model: payload.model || undefined,
+      dim: payload.dim && payload.dim > 0 ? payload.dim : undefined,
+    });
   }
 
   testVoiceDesignModel(payload: { modelName: string; apiKey: string; baseURL?: string; manufacturer: string }) {

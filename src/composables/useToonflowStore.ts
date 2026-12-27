@@ -954,6 +954,7 @@ const GAME_MODEL_SLOTS = [
   { key: "storySpeakerModel", label: "角色发言", configType: "text" },
   { key: "storyMemoryModel", label: "记忆管理", configType: "text" },
   { key: "intentClassifierModel", label: "意图分析师", configType: "text" },
+  { key: "embeddingModel", label: "向量模型", configType: "embedding" },
   { key: "storyImageModel", label: "AI生图", configType: "image" },
   { key: "storyAvatarMattingModel", label: "头像分离", configType: "image" },
   { key: "storyVoiceDesignModel", label: "语音设计", configType: "voice_design" },
@@ -1055,6 +1056,8 @@ function createToonflowStore() {
     settingsImageConfigs: [] as ModelConfigItem[],
     settingsVoiceDesignConfigs: [] as ModelConfigItem[],
     settingsVoiceCloneConfigs: [] as ModelConfigItem[],
+    /** 向量模型配置（type=embedding） */
+    settingsEmbeddingConfigs: [] as ModelConfigItem[],
     settingsVoiceConfigs: [] as VoiceModelConfig[],
     settingsAiModelMap: [] as AiModelMapItem[],
     /** 运行时配置（提示词配置页「模型调整」标签页用） */
@@ -1137,6 +1140,9 @@ function createToonflowStore() {
     // ★ 插嘴状态：用户点了插嘴按钮后为 true，随每次编排请求携带 interruptSpeech 参数，
     //   后端该轮编排强制安排用户发言；用户发言成功后清除。
     interruptSpeechPending: false,
+    // ★ 深度回忆开关（会话级）：开启后角色发言会翻查更早的角色专属记忆。
+    //   真值以会话 state.vars.speakerRecall 为准，切换会话时从目标会话重读，不能清成 false。
+    speakerRecallEnabled: false,
     // 揭示流程进行中标志：waitForMessageReveal 期间为 true，防止 Watch 在 reveal 完成前提前触发
     runtimeRevealPending: false,
     sessionDetail: null as Loadable<SessionDetail>,
@@ -2641,10 +2647,23 @@ function createToonflowStore() {
    * 流式打开会话：先填 meta（含 state/world/chapter），让前端立即渲染骨架，
    * messages 仍在传输中，留空数组；后续逐条通过 appendStreamedMessage 追加。
    */
+  /**
+   * 从会话 state 读取「深度回忆」开关（state.vars.speakerRecall.enabled）。
+   * 缺失一律按关闭处理，保证老会话/导入会话行为与改造前一致。
+   */
+  function readSpeakerRecallFromState(rawState: unknown): boolean {
+    const root = (rawState && typeof rawState === "object" ? rawState : {}) as Record<string, any>;
+    const vars = root.vars && typeof root.vars === "object" ? root.vars : {};
+    const recall = vars.speakerRecall && typeof vars.speakerRecall === "object" ? vars.speakerRecall : {};
+    return recall.enabled === true;
+  }
+
   function applyLoadedSessionMeta(meta: SessionDetail) {
     clearPendingSessionOrchestrationPrefetch();
     state.sessionRuntimeStage = "";
     state.sessionOpenError = "";
+    // ★ 深度回忆开关是会话属性：切会话必须从目标会话重读，不能沿用上一个会话的值
+    state.speakerRecallEnabled = readSpeakerRecallFromState((meta as any)?.state);
     state.sessionDetail = {
       ...meta,
       messages: [],
@@ -3508,6 +3527,7 @@ function createToonflowStore() {
     state.settingsImageConfigs = [];
     state.settingsVoiceDesignConfigs = [];
     state.settingsVoiceConfigs = [];
+    state.settingsEmbeddingConfigs = [];
     state.settingsAiModelMap = [];
     state.settingsTextModelList = {};
     state.storyPrompts = [];
@@ -4522,11 +4542,12 @@ function createToonflowStore() {
     return state.userId === 1 || state.userName.trim().toLowerCase() === "admin";
   }
 
-  function settingsConfigOptions(type: "text" | "image" | "voice" | "voice_design" | "voice_clone"): ModelConfigItem[] {
+  function settingsConfigOptions(type: "text" | "image" | "voice" | "voice_design" | "voice_clone" | "embedding"): ModelConfigItem[] {
     if (type === "text") return state.settingsTextConfigs;
     if (type === "image") return state.settingsImageConfigs;
     if (type === "voice_design") return state.settingsVoiceDesignConfigs;
     if (type === "voice_clone") return state.settingsVoiceCloneConfigs;
+    if (type === "embedding") return state.settingsEmbeddingConfigs;
     return state.settingsVoiceConfigs.map((item) => ({
       id: item.id,
       type: item.type || "voice",
@@ -5271,6 +5292,7 @@ function createToonflowStore() {
       state.settingsImageConfigs = configs.filter((item) => String(item.type || "").trim() === "image");
       state.settingsVoiceDesignConfigs = configs.filter((item) => String(item.type || "").trim() === "voice_design");
       state.settingsVoiceCloneConfigs = configs.filter((item) => String(item.type || "").trim() === "voice_clone");
+      state.settingsEmbeddingConfigs = configs.filter((item) => String(item.type || "").trim() === "embedding");
       state.settingsVoiceConfigs = (voiceConfigs || [])
         .map(normalizeVoiceModelConfig)
         .filter((item) => String(item.type || "voice").trim() === "voice");
@@ -5293,7 +5315,8 @@ function createToonflowStore() {
     const row = settingsModelBinding(key);
     if (!row?.id) {
       WebDebugLogUtil.log("[bindGameModel] error:", row);
-      throw new Error("模型槽位不存在");
+      // 槽位行来自后端 t_aiModelMap，缺行通常是后端还没升级/没重启（新槽位迁移未执行）
+      throw new Error(`模型槽位不存在（后端缺少槽位「${key}」，请确认后端已更新并重启）`);
     }
     await api.bindModelConfig(row.id, configId);
     await ensureSettingsPanelData(true);
@@ -5582,6 +5605,18 @@ function createToonflowStore() {
       return {
         kind: "image",
         content: resolveMediaUrl(state.baseUrl, String(result || "").trim()),
+      };
+    }
+    if (type === "embedding") {
+      // 向量模型：走专用测试接口（会真实编码三句中文并给出相似度判定），
+      // 不能落到下面的语音分支，否则会报「语音模型配置不存在」。
+      const result = await api.testEmbeddingModel({
+        model: String(config.model || "").trim() || undefined,
+        dim: Number(config.dim || 0) || undefined,
+      });
+      return {
+        kind: "text",
+        content: String(result || "").trim(),
       };
     }
     if (modelType === "asr") {
@@ -6002,6 +6037,7 @@ function createToonflowStore() {
     state.settingsImageConfigs = [];
     state.settingsVoiceDesignConfigs = [];
     state.settingsVoiceCloneConfigs = [];
+    state.settingsEmbeddingConfigs = [];
     state.settingsVoiceConfigs = [];
     state.settingsAiModelMap = [];
     state.settingsTextModelList = {};
@@ -6720,6 +6756,9 @@ function createToonflowStore() {
     state.sessionFreeMode = false;
     // ★ 插嘴标记属于会话上下文，切换/打开会话时必须清除，避免串到其他会话
     state.interruptSpeechPending = false;
+    // 开关另算：它要读目标会话的值（在 applyLoadedSessionMeta 里重读），
+    // 这里先按关闭兜底，防止 meta 还没到就被误当成"沿用上一个会话的开启态"。
+    state.speakerRecallEnabled = false;
     state.notice = options?.playback ? "正在读取回放数据..." : "正在读取记忆与角色参数...";
     state.sessionRuntimeStage = "";
     state.sessionDetail = null;
@@ -8327,6 +8366,40 @@ function createToonflowStore() {
   }
 
   /**
+   * 深度回忆开关（会话级）：开启后角色发言会翻查更早的角色专属记忆。
+   *
+   * 交互约定：
+   * - 先切本地态让按钮立刻有反馈，再异步落库；
+   * - 接口失败回滚本地态并提示，不让"按钮亮着但后端没存"的状态漂下去；
+   * - 值以会话 state.vars.speakerRecall 为准，切会话时由 applyLoadedSessionMeta 重读。
+   */
+  async function toggleSpeakerRecall(): Promise<boolean> {
+    const sessionId = String(state.currentSessionId || "").trim();
+    if (!sessionId) {
+      state.notice = "当前没有进行中的故事";
+      return false;
+    }
+    const nextEnabled = !state.speakerRecallEnabled;
+    const prevEnabled = state.speakerRecallEnabled;
+    state.speakerRecallEnabled = nextEnabled;
+    state.notice = nextEnabled ? "深度回忆已开启：角色会翻查更早的记忆，稍慢" : "深度回忆已关闭";
+    try {
+      const result = await api.updateSpeakerRecallMode({ sessionId, enabled: nextEnabled });
+      // 以服务端回包为准，避免本地与库不一致
+      state.speakerRecallEnabled = Boolean(result?.enabled);
+      return state.speakerRecallEnabled;
+    } catch (err: any) {
+      state.speakerRecallEnabled = prevEnabled;
+      state.notice = "开关保存失败";
+      WebDebugLogUtil.log("[aiGame] toggleSpeakerRecall failed", {
+        sessionId,
+        message: String(err?.message || err),
+      });
+      return prevEnabled;
+    }
+  }
+
+  /**
    * 插嘴：用户在旁白/NPC 连续推进时主动要求发言。
    * 纯前端状态方案：置 interruptSpeechPending 标记，
    * 之后每次编排请求携带 interruptSpeech=true，后端该轮强制安排用户发言；
@@ -8699,6 +8772,7 @@ function createToonflowStore() {
     syncDebugChapter,
     sendMessage,
     interruptSpeech,
+    toggleSpeakerRecall,
     // ★ 事件链 v2：事件状态面板
     toggleEventPanel,
     setEventPanelTab,

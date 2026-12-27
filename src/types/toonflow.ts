@@ -751,12 +751,14 @@ export interface ModelConfigItem {
   segmentMode?: "punctuation" | "chars" | "";
   /** 按字数模式的字数上限（默认 100） */
   segmentChars?: number | null;
+  /** 向量模型维度（仅 type=embedding 有意义） */
+  dim?: number | null;
   createTime?: number;
 }
 
 export interface ModelConfigPayload {
   id?: number;
-  type: "text" | "image" | "voice" | "voice_design";
+  type: "text" | "image" | "voice" | "voice_design" | "voice_clone" | "embedding";
   model: string;
   modelType: string;
   manufacturer: string;
@@ -774,6 +776,8 @@ export interface ModelConfigPayload {
   segmentMode?: "punctuation" | "chars" | null;
   /** 按字数模式的字数上限（默认 100）；非按字数传 null */
   segmentChars?: number | null;
+  /** 向量模型维度（仅 type=embedding 必填；其他类型不要传） */
+  dim?: number | null;
 }
 
 export interface ModelTestResult {

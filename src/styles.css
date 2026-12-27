@@ -2587,6 +2587,50 @@ a {
   font-weight: 800;
 }
 
+/* 向量模型维护区：两个按钮各自带说明文字，取代原先塞在工具栏里、看不出差别的两个裸按钮 */
+.settings-vector-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  border: 1px solid #e6ecfa;
+  border-radius: 16px;
+  background: #f7f9ff;
+}
+
+.settings-vector-action {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+  flex: 1 1 260px;
+  max-width: 360px;
+}
+
+.settings-vector-action-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #6b7690;
+}
+
+.settings-vector-action-desc b {
+  color: #3d63d0;
+  font-weight: 800;
+}
+
+/* 向量化进度：占满一行，进行中时用琥珀色区分「正在跑」而不是「上次结果」 */
+.settings-vector-progress {
+  flex: 1 1 100%;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #fff6e6;
+  color: #8a5b0b;
+  font-size: 12px;
+  font-weight: 800;
+}
+
 .settings-manager-table-wrap {
   min-height: 0;
   max-height: 100%;
@@ -5368,6 +5412,45 @@ textarea::-webkit-scrollbar-thumb {
   stroke-linejoin: round;
 }
 
+/* 深度回忆开关：叠在插嘴按钮上方一层（120 + 28 + 8 = 156），与插嘴同一竖列 */
+.player-deepthink-btn {
+  position: absolute;
+  right: -2px;
+  bottom: 156px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(15, 35, 58, 0.45);
+  color: #e5f1ff;
+  box-shadow: 0 10px 24px rgba(5, 14, 26, 0.24);
+}
+
+.player-deepthink-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* 开启态用暖色：和插嘴的蓝色高亮区分开，避免两个按钮亮起来像同一件事 */
+.player-deepthink-btn.is-active {
+  background: rgba(255, 176, 64, 0.8);
+  border-color: rgba(255, 214, 150, 0.95);
+  color: #2a1a05;
+}
+
+.player-deepthink-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* 编排选项弹窗 */
 .orchestrate-options-panel {
   position: absolute;
@@ -7128,6 +7211,25 @@ textarea::-webkit-scrollbar-thumb {
 
   .settings-manager-count {
     justify-self: start;
+  }
+
+  /* 窄屏（含安卓竖屏 / 手机网页）下两个向量维护按钮改为整行堆叠，说明文字不挤压。
+     竖排后主轴变成高度，必须清掉 flex 的 grow/shrink，否则每块会被撑满整个面板高度。 */
+  .settings-vector-panel {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .settings-vector-action {
+    flex: 0 0 auto;
+    max-width: none;
+    width: 100%;
+  }
+
+  .settings-vector-progress {
+    flex: 0 0 auto;
+    width: 100%;
   }
 }
 

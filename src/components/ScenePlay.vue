@@ -4889,6 +4889,11 @@ async function onInterruptSpeech(): Promise<void> {
   await store.interruptSpeech();
 }
 
+// 深度回忆开关：会话级偏好，点一下即切换（本地立即反馈 + 异步落库，失败由 store 回滚并提示）。
+async function onToggleSpeakerRecall(): Promise<void> {
+  await store.toggleSpeakerRecall();
+}
+
 function stopPlaybackSequence() {
   playbackPlaying.value = false;
   playbackRunId += 1;
@@ -6175,6 +6180,24 @@ onBeforeUnmount(() => {
                   <path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"></path>
                   <path d="M12 8v6"></path>
                   <path d="M9 11h6"></path>
+                </svg>
+              </button>
+              <!-- 深度回忆：会话级开关，开启后角色发言会翻查更早的角色专属记忆（只改配额，不改说话人） -->
+              <button
+                v-if="playMode !== 'history' && playMode !== 'setting' && playMode !== 'tips'"
+                type="button"
+                class="player-deepthink-btn"
+                :class="{ 'is-active': store.state.speakerRecallEnabled }"
+                @click="onToggleSpeakerRecall"
+                :title="store.state.speakerRecallEnabled
+                  ? '深度回忆：已开启（角色会翻查更早的记忆，稍慢）'
+                  : '深度回忆：关闭中（角色只看最近记忆）'"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <!-- 放大镜 + 历史弧线：表示"翻更早的记忆" -->
+                  <circle cx="11" cy="11" r="6"></circle>
+                  <path d="M20 20l-4.2-4.2"></path>
+                  <path d="M8.5 11a2.5 2.5 0 015 0"></path>
                 </svg>
               </button>
               <button

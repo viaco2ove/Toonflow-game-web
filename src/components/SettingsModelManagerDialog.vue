@@ -7,6 +7,7 @@ import {
   MODEL_MANUFACTURERS,
   MODEL_TYPE_OPTIONS,
   defaultBaseUrlFor,
+  defaultEmbeddingDimFor,
   defaultManufacturerFor,
   defaultModelNameFor,
   defaultModelTypeFor,
@@ -221,7 +222,16 @@ const mossTtsNanoInstallState = ref<"idle" | "installing" | "polling">("idle");
 const qwen060Status = ref<{ status: string; canInstall: boolean; message: string } | null>(null);
 const qwen060InstallState = ref<"idle" | "installing" | "polling">("idle");
 let qwen060PollTimer: ReturnType<typeof setInterval> | null = null;
-const mokaM3eStatus = ref<{ status: string; installed: boolean; canInstall: boolean; message: string } | null>(null);
+const mokaM3eStatus = ref<{
+  status: string;
+  installed: boolean;
+  canInstall: boolean;
+  message: string;
+  /** 当前生效的本地向量模型名 / 展示名 / 维度（后端 /ai/embedInstall/status 返回） */
+  model?: string;
+  label?: string;
+  dim?: number;
+} | null>(null);
 const mokaM3eInstallState = ref<"idle" | "installing" | "polling">("idle");
 let mokaM3ePollTimer: ReturnType<typeof setInterval> | null = null;
 let mossTtsNanoPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -250,6 +260,8 @@ const form = reactive({
   // 语音合成「分段」配置：punctuation=按标点符号 / chars=按字数（默认按标点符号、100 字）
   segmentMode: "punctuation" as "punctuation" | "chars",
   segmentChars: 100,
+  // 向量模型维度（仅 configType=embedding 有意义）
+  dim: 512,
 });
 
 const testResult = reactive({
@@ -261,6 +273,10 @@ const testResult = reactive({
 
 const manufacturerOptions = computed(() =>
   MODEL_MANUFACTURERS.filter((item) => {
+    // 向量模型槽位：现阶段只实现了本地 sentence-transformers 通道，在线 provider 待后续阶段
+    if (props.configType === "embedding") {
+      return item.value === "moka_m3e_small";
+    }
     if (isVoiceDesignSlot()) {
       return item.value === "aliyun_direct" || item.value === "minimax" || item.value === "xiaomimimo";
     }
@@ -325,7 +341,8 @@ const usesMossTtsNano = computed(() => isMossTtsNanoManufacturer(form.manufactur
 const usesQwen060 = computed(() => isQwen060Manufacturer(form.manufacturer));
 const usesMokaM3e = computed(() => isMokaM3eManufacturer(form.manufacturer));
 const shouldShowBaseUrl = computed(() => !usesLocalAvatarMatting.value && !usesMossTtsNano.value && !usesMokaM3e.value);
-const shouldShowApiKey = computed(() => !usesLocalAvatarMatting.value && !usesMossTtsNano.value && !usesQwen060.value);
+// 本地向量模型（moka_m3e_small）不需要 API Key
+const shouldShowApiKey = computed(() => !usesLocalAvatarMatting.value && !usesMossTtsNano.value && !usesQwen060.value && !usesMokaM3e.value);
 const isAutoDlTextConfig = computed(() => props.configType === "text" && isAutoDlTextManufacturer(form.manufacturer));
 const autodlTextModelOptions = computed(() => store.state.settingsTextModelList.autodl_chat || []);
 // Qwen3-0.6B 本地模型硬编码选项
@@ -334,6 +351,10 @@ const qwen060ModelOptions = [
 ];
 
 const modelDropdownOptions = computed(() => {
+  // 向量模型：本地模型清单（含维度提示）
+  if (props.configType === "embedding") {
+    return modelOptionsFor(form.manufacturer, props.configType);
+  }
   if (isAutoDlTextConfig.value) {
     return autodlTextModelOptions.value;
   }
@@ -414,6 +435,9 @@ watch(
       store.ensureSettingsPanelData();
       keyword.value = "";
       selectedId.value = slotRows.value.some((item) => item.id === (props.selectedId ?? null)) ? (props.selectedId ?? null) : null;
+    } else {
+      // 弹窗关闭就停掉重新向量化的进度轮询，避免后台一直打接口
+      stopBackfillPoll();
     }
   },
 );
@@ -553,10 +577,10 @@ watch(showEditor, async (visible) => {
       }
     } catch { /* noop */ }
   }
-  // moka-m3e-small 安装状态
+  // 本地向量模型安装状态
   if (isMokaM3eManufacturer(form.manufacturer)) {
     try {
-      const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", {});
+      const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", embedRequestBody());
       mokaM3eStatus.value = s;
       if (s?.status === "installing") {
         startMokaM3ePoll();
@@ -564,6 +588,29 @@ watch(showEditor, async (visible) => {
     } catch { /* noop */ }
   }
 });
+
+// 向量模型槽位：切换模型后重新拉该模型的安装状态（不同模型各自一个安装目录）
+watch(
+  () => [showEditor.value, form.model] as const,
+  async ([visible, model]) => {
+    if (!visible || props.configType !== "embedding") return;
+    if (!isMokaM3eManufacturer(form.manufacturer)) return;
+    if (!String(model || "").trim()) return;
+    stopMokaM3ePoll();
+    try {
+      const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", embedRequestBody());
+      mokaM3eStatus.value = s;
+      if (s?.status === "installing") {
+        startMokaM3ePoll();
+      } else {
+        mokaM3eInstallState.value = "idle";
+      }
+    } catch {
+      mokaM3eStatus.value = null;
+      mokaM3eInstallState.value = "idle";
+    }
+  },
+);
 
 watch(
   () => [showEditor.value, form.manufacturer, form.model] as const,
@@ -803,14 +850,14 @@ async function startQwen060Poll() {
   }, 3000);
 }
 
-// moka-m3e-small 本地向量模型安装
+// 本地向量模型安装（模型名来自表单；仅「向量模型」槽位会真正切换模型）
 async function installMokaM3e(reinstall = false) {
   mokaM3eInstallState.value = "installing";
   try {
-    await toonflowApi.postPublic("/ai/embedInstall/install", { reinstall });
+    await toonflowApi.postPublic("/ai/embedInstall/install", embedRequestBody({ reinstall }));
     startMokaM3ePoll();
   } catch (err) {
-    store.state.notice = `moka-m3e-small 安装失败: ${(err as Error).message}`;
+    store.state.notice = `本地向量模型安装失败: ${(err as Error).message}`;
     mokaM3eInstallState.value = "idle";
   }
 }
@@ -844,7 +891,7 @@ async function startMokaM3ePoll() {
   if (mokaM3ePollTimer) return;
   mokaM3eInstallState.value = "polling";
   try {
-    const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", {});
+    const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", embedRequestBody());
     mokaM3eStatus.value = s;
     if (s?.status !== "installing") {
       mokaM3eInstallState.value = "idle";
@@ -856,10 +903,10 @@ async function startMokaM3ePoll() {
   }
   mokaM3ePollTimer = setInterval(async () => {
     try {
-      const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", {});
+      const s = await toonflowApi.postPublic<any>("/ai/embedInstall/status", embedRequestBody());
       mokaM3eStatus.value = s;
       if (s?.status === "installed") {
-        store.state.notice = "moka-m3e-small 安装完成！";
+        store.state.notice = `${s.label || "本地向量模型"} 安装完成！`;
         stopMokaM3ePoll();
         mokaM3eInstallState.value = "idle";
       } else if (s?.status === "failed") {
@@ -877,11 +924,89 @@ async function startMokaM3ePoll() {
   }, 3000);
 }
 
+// ===== 角色记忆「重新向量化」 =====
+
+/** 重新向量化任务状态（后端 /game/roleMemoryVectorBackfill） */
+const backfillJob = ref<{
+  running: boolean;
+  mode: string | null;
+  total: number;
+  done: number;
+  failed: number;
+  provider: string;
+  dim: number;
+  lastError: string | null;
+} | null>(null);
+let backfillPollTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 拉一次任务状态 */
+async function refreshBackfillStatus() {
+  try {
+    const s = await toonflowApi.postPublic<any>("/game/roleMemoryVectorBackfill/status", {});
+    backfillJob.value = s;
+    if (!s?.running) stopBackfillPoll();
+  } catch {
+    stopBackfillPoll();
+  }
+}
+
+function stopBackfillPoll() {
+  if (backfillPollTimer) {
+    clearInterval(backfillPollTimer);
+    backfillPollTimer = null;
+  }
+}
+
+/**
+ * 启动重新向量化。
+ * - missing：只补 vec 为空的行（模型没变时用）；
+ * - all：全量重算（★ 换了向量模型必须全量重算，不同模型向量空间不通用）。
+ */
+async function startBackfill(mode: "missing" | "all") {
+  const tip = mode === "all"
+    ? "全量重新向量化会用当前向量模型重算所有角色记忆的向量，可能需要几分钟。确定继续吗？"
+    : "将只为缺失向量的角色记忆补算向量。确定继续吗？";
+  if (!window.confirm(tip)) return;
+  try {
+    const result = await toonflowApi.postPublic<any>("/game/roleMemoryVectorBackfill", { mode });
+    store.state.notice = `重新向量化已启动：${result.total} 行待处理（模型 ${result.provider}，${result.dim} 维）`;
+    await refreshBackfillStatus();
+    if (!backfillPollTimer) {
+      backfillPollTimer = setInterval(refreshBackfillStatus, 2000);
+    }
+  } catch (err) {
+    store.state.notice = `重新向量化启动失败: ${(err as Error).message}`;
+  }
+}
+
 function applyModelPreset(value: string) {
   modelPreset.value = value;
   if (value !== "__custom__") {
     form.model = value;
+    syncEmbeddingDim();
   }
+}
+
+/**
+ * 向量模型：换了模型就同步默认维度。
+ *
+ * ★ 维度不能靠猜：后端读取侧按「BLOB 字节数 === dim * 4」判定这一行向量是不是当前模型产出的，
+ *   维度填错会让已落库的向量全部变成解不出来的脏数据。
+ */
+function syncEmbeddingDim() {
+  if (props.configType !== "embedding") return;
+  const model = String(form.model || "").trim();
+  if (!model) return;
+  form.dim = defaultEmbeddingDimFor(model);
+}
+
+/** 向量模型请求体：只有「向量模型」槽位才带 model 去切换本地模型。
+ *  意图分析师槽位（text 类型）仍走默认 m3e-small，不能把它的模型名传给后端切换。 */
+function embedRequestBody(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  if (props.configType === "embedding" && String(form.model || "").trim()) {
+    return { ...extra, model: String(form.model).trim() };
+  }
+  return { ...extra };
 }
 
 function normalizePriceInput(input: unknown): number {
@@ -938,6 +1063,8 @@ function openCreate() {
   // 新增时分段配置给默认值：按标点符号 / 100 字
   form.segmentMode = "punctuation";
   form.segmentChars = 100;
+  // 向量模型维度：按默认模型取（512）
+  form.dim = defaultEmbeddingDimFor(form.model);
   localAvatarMattingStatus.value = null;
   syncModelPreset(form.model);
   showEditor.value = true;
@@ -972,6 +1099,8 @@ function openEdit(row: ModelConfigItem) {
   // 回填分段配置：未配置（空/null）时显示默认值「按标点符号 / 100 字」
   form.segmentMode = row.segmentMode === "chars" ? "chars" : "punctuation";
   form.segmentChars = normalizeSegmentCharsInput(row.segmentChars);
+  // 回填向量维度：存量配置没写维度时按模型名兜底（老配置只有 m3e-small 一种）
+  form.dim = Number(row.dim) > 0 ? Math.round(Number(row.dim)) : defaultEmbeddingDimFor(form.model);
   localAvatarMattingStatus.value = null;
   syncModelPreset(form.model);
   showEditor.value = true;
@@ -988,6 +1117,14 @@ async function submitEditor() {
     if (isApiKeyRequiredFor(manufacturer, props.configType) && !form.apiKey.trim()) {
       store.state.notice = "API Key 不能为空";
       return;
+    }
+    // 向量模型必须写清维度：后端按「BLOB 字节数 === dim * 4」判定向量是否可用
+    if (props.configType === "embedding") {
+      const dim = Math.round(Number(form.dim));
+      if (!Number.isFinite(dim) || dim < 8 || dim > 8192) {
+        store.state.notice = "向量维度必须是 8~8192 的整数（如 512 / 1024）";
+        return;
+      }
     }
     if (props.slotKey === "storyAvatarMattingModel" && isLocalAvatarMattingManufacturer(manufacturer)) {
       const ready = await ensureLocalAvatarMattingInstalled(true);
@@ -1013,6 +1150,8 @@ async function submitEditor() {
         // 分段配置：仅语音合成（tts）类型提交；其他类型传 null 清掉残留值
         segmentMode: shouldShowSegmentConfig.value ? form.segmentMode : null,
         segmentChars: shouldShowSegmentConfig.value ? normalizeSegmentCharsInput(form.segmentChars) : null,
+        // 向量维度：仅 embedding 类型提交；其他类型传 null 清掉残留值
+        dim: props.configType === "embedding" ? Math.round(Number(form.dim)) : null,
       });
     } else {
       WebDebugLogUtil.log("[submitEditor] addManagedModelConfig", {
@@ -1040,6 +1179,8 @@ async function submitEditor() {
         // 分段配置：仅语音合成（tts）类型提交；其他类型传 null 清掉残留值
         segmentMode: shouldShowSegmentConfig.value ? form.segmentMode : null,
         segmentChars: shouldShowSegmentConfig.value ? normalizeSegmentCharsInput(form.segmentChars) : null,
+        // 向量维度：仅 embedding 类型提交；其他类型传 null 清掉残留值
+        dim: props.configType === "embedding" ? Math.round(Number(form.dim)) : null,
       });
     }
     showEditor.value = false;
@@ -1151,6 +1292,50 @@ async function confirmBinding() {
           <div class="settings-manager-count">共 {{ rows.length }} 个模型</div>
         </div>
 
+        <!-- 向量模型专属：角色记忆重新向量化。
+             两个按钮都是「维护已有数据」的动作，与模型列表无关，因此单独成块并各带一句说明，
+             避免用户只看到按钮名不知道什么时候该点哪个。 -->
+        <div v-if="configType === 'embedding'" class="settings-vector-panel">
+          <div class="settings-vector-action">
+            <button
+              class="button settings-outline-btn"
+              type="button"
+              title="只给还没有向量的记忆补算向量，不修改已有向量"
+              :disabled="backfillJob?.running"
+              @click="startBackfill('missing')"
+            >
+              补齐缺失向量
+            </button>
+            <p class="settings-vector-action-desc">
+              只给<b>还没有向量</b>的记忆补算（新写入的记忆、历史遗留的空值），已有向量原样保留。
+              平时维护用这个，通常几秒完成。
+            </p>
+          </div>
+          <div class="settings-vector-action">
+            <button
+              class="button settings-outline-btn"
+              type="button"
+              title="按当前选中的向量模型重算全部记忆向量"
+              :disabled="backfillJob?.running"
+              @click="startBackfill('all')"
+            >
+              全量重新向量化
+            </button>
+            <p class="settings-vector-action-desc">
+              按<b>当前选中的向量模型</b>重算全部记忆向量。<b>换模型后必须点一次</b>，因为不同模型的
+              向量空间不通用（旧向量会被判为脏数据丢弃）；耗时随记忆条数增长，几千条约半分钟。
+            </p>
+          </div>
+          <div v-if="backfillJob" class="settings-vector-progress">
+            {{
+              backfillJob.running
+                ? `向量化进行中 ${backfillJob.done}/${backfillJob.total}（失败 ${backfillJob.failed}）`
+                : `上次任务：${backfillJob.done}/${backfillJob.total}（失败 ${backfillJob.failed}）`
+            }}
+            <span v-if="backfillJob.lastError"> · {{ backfillJob.lastError }}</span>
+          </div>
+        </div>
+
         <div class="settings-manager-table-wrap">
           <table class="settings-manager-table">
             <thead>
@@ -1160,6 +1345,7 @@ async function confirmBinding() {
                 <th>备注</th>
                 <th>类型</th>
                 <th>模型名称</th>
+                <th v-if="configType === 'embedding'">维度</th>
                 <th>Base URL</th>
                 <th>API Key</th>
                 <th v-if="configType === 'text'">单价</th>
@@ -1181,6 +1367,7 @@ async function confirmBinding() {
                   <span v-if="shouldShowModelType" class="settings-manager-model-type">{{ displayModelTypeLabel(row.modelType || defaultModelTypeFor(configType)) }}</span>
                 </td>
                 <td>{{ row.model || `配置${row.id}` }}</td>
+                <td v-if="configType === 'embedding'">{{ row.dim || "-" }}</td>
                 <td class="settings-manager-url">{{ row.baseUrl || "默认" }}</td>
                 <td class="settings-manager-key">
                   <span>{{ visibleKeys[row.id] ? (row.apiKey || "") : "••••••••" }}</span>
@@ -1206,7 +1393,7 @@ async function confirmBinding() {
                 </td>
               </tr>
               <tr v-if="!rows.length">
-                <td class="settings-manager-empty" :colspan="configType === 'text' ? 10 : 9">暂无模型配置</td>
+                <td class="settings-manager-empty" :colspan="configType === 'text' || configType === 'embedding' ? 10 : 9">暂无模型配置</td>
               </tr>
             </tbody>
           </table>
@@ -1281,6 +1468,22 @@ async function confirmBinding() {
             type="text"
             placeholder="请输入模型标识"
           />
+        </div>
+        <!-- 向量模型维度：读取侧按「向量字节数 = 维度 × 4」判定，填错会把已存向量当脏数据丢弃 -->
+        <div v-if="configType === 'embedding'" class="field">
+          <label>向量维度</label>
+          <input
+            v-model.number="form.dim"
+            class="input"
+            type="number"
+            min="8"
+            max="8192"
+            step="1"
+          />
+          <div class="settings-field-hint">
+            必须与模型实际输出维度一致（m3e-small / gte-small-zh / bge-small-zh-v1.5 均为 512）。
+            换模型后请点「全量重新向量化」，不同模型的向量空间不通用。
+          </div>
         </div>
         <!-- 语音合成分段配置：控制待合成文本的切分方式（仅 tts 类型显示） -->
         <div v-if="shouldShowSegmentConfig" class="field">
@@ -1462,7 +1665,7 @@ async function confirmBinding() {
           <label>本地安装</label>
           <div class="settings-local-model-card">
             <div class="settings-local-model-copy">
-              <div class="settings-local-model-title">moka-m3e-small 本地向量模型</div>
+              <div class="settings-local-model-title">{{ mokaM3eStatus?.label || form.model || '本地向量模型' }}</div>
               <div class="settings-local-model-text">
                 {{ mokaM3eStatus?.message || '首次使用需要安装模型文件。' }}
               </div>

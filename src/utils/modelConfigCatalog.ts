@@ -1,4 +1,4 @@
-export type ModelConfigKind = "text" | "image" | "voice" | "voice_design" | "voice_clone";
+export type ModelConfigKind = "text" | "image" | "voice" | "voice_design" | "voice_clone" | "embedding";
 
 export interface ManufacturerOption {
   value: string;
@@ -228,7 +228,27 @@ export const MODEL_TYPE_OPTIONS: Record<ModelConfigKind, ModelTypeOption[]> = {
   voice_clone: [
     { value: "voice_clone", label: "语音克隆" },
   ],
+  embedding: [
+    { value: "embedding", label: "向量模型" },
+  ],
 };
+
+/**
+ * 本地向量模型可选清单（与后端 localEmbed.LOCAL_EMBED_MODELS 保持一致）。
+ *
+ * ★ dim 必须显式给出：向量维度不能从模型名推断，写错会让已落库的向量
+ *   变成读取侧解不出来的脏数据（读取侧按「字节数 === dim * 4」判定）。
+ */
+export const LOCAL_EMBEDDING_MODELS: Array<{ value: string; label: string; dim: number }> = [
+  { value: "moka-ai/m3e-small", label: "m3e-small（默认，512 维）", dim: 512 },
+  { value: "thenlper/gte-small-zh", label: "gte-small-zh（512 维，中文检索更准）", dim: 512 },
+  { value: "BAAI/bge-small-zh-v1.5", label: "bge-small-zh-v1.5（512 维）", dim: 512 },
+];
+
+/** 按模型名取默认维度；未知模型返回 512（用户可手工改） */
+export function defaultEmbeddingDimFor(model: string): number {
+  return LOCAL_EMBEDDING_MODELS.find((item) => item.value === String(model || "").trim())?.dim || 512;
+}
 
 export function modelKindLabel(type: string): string {
   if (type === "text") return "文本模型";
@@ -236,6 +256,7 @@ export function modelKindLabel(type: string): string {
   if (type === "voice") return "语音模型";
   if (type === "voice_design") return "语音设计模型";
   if (type === "voice_clone") return "语音克隆模型";
+  if (type === "embedding") return "向量模型";
   return "未知模型";
 }
 
@@ -246,6 +267,8 @@ export function defaultModelTypeFor(type: ModelConfigKind): string {
 export function defaultManufacturerFor(type: ModelConfigKind): string {
   if (type === "voice_design") return "aliyun_direct";
   if (type === "voice_clone") return "minimax";
+  // 向量模型现阶段只实现了本地 sentence-transformers 通道
+  if (type === "embedding") return "moka_m3e_small";
   return type === "voice" ? "ai_voice_tts" : "volcengine";
 }
 
@@ -284,6 +307,10 @@ export function defaultBaseUrlFor(
 }
 
 export function defaultModelNameFor(manufacturer: string, type: ModelConfigKind, modelType = defaultModelTypeFor(type)): string {
+  // 向量模型：默认给本地 m3e-small（用户可在下拉里换成其他本地模型）
+  if (type === "embedding") {
+    return LOCAL_EMBEDDING_MODELS[0].value;
+  }
   if (type === "text" && manufacturer === "volcengine") {
     return "doubao-seed-2-0-lite-260215";
   }
@@ -370,6 +397,11 @@ export function defaultModelNameFor(manufacturer: string, type: ModelConfigKind,
 }
 
 export function modelOptionsFor(manufacturer: string, type: ModelConfigKind): { value: string; label: string }[] {
+  // 向量模型选项：本地模型清单（在线向量模型待后续阶段接入）
+  if (type === "embedding") {
+    return LOCAL_EMBEDDING_MODELS.map((item) => ({ value: item.value, label: item.label }));
+  }
+
   // 语音设计模型选项
   if (type === "voice_design") {
     if (manufacturer === "aliyun_direct") {
@@ -505,6 +537,7 @@ export function isApiKeyRequiredFor(manufacturer: string, type: ModelConfigKind)
   if (type === "text" && manufacturer === "lmstudio") return false;
   // 本地向量模型不需要 API Key
   if (type === "text" && manufacturer === "moka_m3e_small") return false;
+  if (type === "embedding" && manufacturer === "moka_m3e_small") return false;
   return true;
 }
 
