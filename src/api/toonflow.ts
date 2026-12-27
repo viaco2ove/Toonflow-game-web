@@ -1145,6 +1145,40 @@ export class ToonflowApi {
     return this.post<{ audioUrl: string; data: unknown }>("/voice/preview", payload);
   }
 
+  /**
+   * 流式语音合成：拿到原始 fetch Response，由调用方逐块读 PCM
+   *
+   * 用途：语音模型「调用模式=流式」时，前端边收边播（首包即出声）。
+   * 与非流式的 previewVoice 不同，这里不解析信封：
+   * - 200：响应体是裸 PCM16LE（采样率见响应头 X-Audio-Sample-Rate）
+   * - 非 200：后端返回 JSON 错误（如"该模型暂不支持真正的流式输出"），
+   *   这里抛错让播放链路自动回落非流式通道
+   */
+  async previewVoiceStream(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+    const { token } = this.getConfig();
+    const auth = normalizeToken(token);
+    const response = await fetch(this.url("/voice/previewStream"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(auth ? { Authorization: auth } : {}),
+      },
+      body: JSON.stringify(payload ?? {}),
+      signal,
+    });
+    if (!response.ok) {
+      let message = `流式语音合成失败（HTTP ${response.status}）`;
+      try {
+        const data = (await response.json()) as { message?: string };
+        if (data?.message) message = String(data.message);
+      } catch {
+        // 错误体不是 JSON 时保留默认文案
+      }
+      throw new Error(message);
+    }
+    return response;
+  }
+
   generateVoiceBinding(payload: Record<string, unknown>) {
     return this.post<{
       audioPath: string;

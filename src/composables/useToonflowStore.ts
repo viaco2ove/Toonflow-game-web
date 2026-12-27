@@ -4544,10 +4544,34 @@ function createToonflowStore() {
     return { mode, maxChars };
   }
 
+  /**
+   * 按语音配置 id 取「调用模式」（stream=流式 / non_stream=非流式）
+   *
+   * 用途：播放链路决定是走「流式 PCM 边收边播」还是老的非流式"整段音频 URL"。
+   * 与 voiceSegmentConfigFor 同样的回退规则：角色没绑专属音色时，回退到
+   * 「语音生成」槽位绑定的配置查询，保证设置页里改过调用模式后立即生效。
+   * 另外只有真正支持的模型才返回 stream（小米 mimo-v2.5-tts），其它一律按非流式，
+   * 避免老配置/其它厂商被误判后走到不支持的流式接口。
+   */
+  function voiceCallModeFor(configId: number | null | undefined): "stream" | "non_stream" {
+    let key = Number(configId || 0);
+    if (!key) {
+      const slotConfigId = Number(
+        state.settingsAiModelMap.find((item: any) => item.key === "storyVoiceModel")?.configId || 0,
+      );
+      if (slotConfigId > 0) key = slotConfigId;
+    }
+    const row = state.settingsVoiceConfigs.find((item) => Number(item.id) === key);
+    if (!row || row.callMode !== "stream") return "non_stream";
+    // 仅小米 mimo-v2.5-tts（预置音色）支持真流式，其它模型即使配了也按非流式走
+    const manufacturer = String(row.manufacturer || "").trim().toLowerCase();
+    const model = String(row.model || "").trim().toLowerCase();
+    return manufacturer === "xiaomimimo" && model === "mimo-v2.5-tts" ? "stream" : "non_stream";
+  }
+
   function isAdminAccount(): boolean {
     return state.userId === 1 || state.userName.trim().toLowerCase() === "admin";
   }
-
   function settingsConfigOptions(type: "text" | "image" | "voice" | "voice_design" | "voice_clone" | "embedding"): ModelConfigItem[] {
     if (type === "text") return state.settingsTextConfigs;
     if (type === "image") return state.settingsImageConfigs;
@@ -4565,6 +4589,8 @@ function createToonflowStore() {
       // 语音合成分段配置：透传给模型管理弹窗的编辑回显
       segmentMode: item.segmentMode,
       segmentChars: item.segmentChars,
+      // 语音合成调用模式：透传给模型管理弹窗的编辑回显
+      callMode: item.callMode,
       createTime: item.createTime,
     }));
   }
@@ -4866,6 +4892,35 @@ function createToonflowStore() {
       sampleRate: typeof options.sampleRate === "number" ? options.sampleRate : undefined,
     });
     return result.audioUrl || "";
+  }
+
+  /**
+   * 流式语音合成（调用模式=流式时使用）
+   *
+   * 与 streamVoice 的区别：这里不落盘、不返回 audioUrl，直接把原始 Response 交给调用方，
+   * 由播放链路逐块读 PCM 边收边播。后端只对支持真流式的模型放行（小米 mimo-v2.5-tts），
+   * 其它模型会返回 400，调用方据此回落非流式。
+   */
+  async function previewVoiceStream(
+    payload: {
+      configId?: number | null;
+      roleId?: string | null;
+      text: string;
+      mode?: string;
+      voiceId?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    return api.previewVoiceStream(
+      {
+        configId: payload.configId || undefined,
+        roleId: String(payload.roleId || "").trim() || undefined,
+        text: payload.text,
+        mode: payload.mode || "text",
+        voiceId: payload.voiceId || "",
+      },
+      signal,
+    );
   }
 
   /**
@@ -8794,6 +8849,7 @@ function createToonflowStore() {
     fetchVoicePresets,
     voicePresetsForConfig,
     voiceSegmentConfigFor,
+    voiceCallModeFor,
     ensureVoiceSegmentConfigs,
     ensureSettingsPanelData,
     bindGameModel,
@@ -8830,6 +8886,7 @@ function createToonflowStore() {
     previewVoice,
     generateVoiceBinding,
     streamVoice,
+    previewVoiceStream,
     polishVoicePrompt,
     transcribeRuntimeVoice,
     applyImageToTarget,

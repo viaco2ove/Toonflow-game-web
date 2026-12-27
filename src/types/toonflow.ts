@@ -715,6 +715,8 @@ export interface VoiceModelConfig {
   segmentMode?: "punctuation" | "chars" | "";
   /** 按字数模式的字数上限（默认 100） */
   segmentChars?: number | null;
+  /** 语音合成调用模式：stream=流式（边合成边播）/ non_stream=非流式（空=非流式） */
+  callMode?: "stream" | "non_stream" | "";
   createTime?: number;
 }
 
@@ -751,6 +753,8 @@ export interface ModelConfigItem {
   segmentMode?: "punctuation" | "chars" | "";
   /** 按字数模式的字数上限（默认 100） */
   segmentChars?: number | null;
+  /** 语音合成调用模式：stream=流式（边合成边播）/ non_stream=非流式（空=非流式） */
+  callMode?: "stream" | "non_stream" | "";
   /** 向量模型维度（仅 type=embedding 有意义） */
   dim?: number | null;
   createTime?: number;
@@ -776,6 +780,8 @@ export interface ModelConfigPayload {
   segmentMode?: "punctuation" | "chars" | null;
   /** 按字数模式的字数上限（默认 100）；非按字数传 null */
   segmentChars?: number | null;
+  /** 语音合成调用模式：stream=流式（边合成边播）/ non_stream=非流式；非语音合成传 null */
+  callMode?: "stream" | "non_stream" | null;
   /** 向量模型维度（仅 type=embedding 必填；其他类型不要传） */
   dim?: number | null;
 }
