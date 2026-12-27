@@ -70,6 +70,12 @@ let runtimeVoiceObjectUrl = "";
 let runtimeVoiceResolve: ((played: boolean) => void) | null = null;
 /** 运行时语音请求 ID（用于打断控制） */
 let runtimeVoiceRequestId = 0;
+/** 流式播放用的 Web Audio 上下文（复用一个，避免每次播放都新建） */
+let runtimeVoiceAudioContext: AudioContext | null = null;
+/** 流式播放的取流中断控制（用户打断/切句时终止上游） */
+let runtimeVoiceStreamAbort: AbortController | null = null;
+/** 流式播放已排入队列的音频节点（打断时需要全部 stop，否则会继续出声） */
+let runtimeVoiceStreamNodes: AudioBufferSourceNode[] = [];
 /** 运行时语音预览 URL 缓存 */
 export const runtimeVoicePreviewCache = new Map<string, string>();
 /** 运行时语音预览请求去重 */
@@ -321,6 +327,19 @@ export function stopRuntimeVoicePlayback() {
     URL.revokeObjectURL(runtimeVoiceObjectUrl);
     runtimeVoiceObjectUrl = "";
   }
+  // 流式播放：中断取流 + 停掉已排队未播完的 PCM 节点（否则会继续出声，打断不彻底）
+  if (runtimeVoiceStreamAbort) {
+    runtimeVoiceStreamAbort.abort();
+    runtimeVoiceStreamAbort = null;
+  }
+  for (const node of runtimeVoiceStreamNodes) {
+    try {
+      node.stop();
+    } catch {
+      // 已播完的节点再 stop 会抛 InvalidStateError，忽略
+    }
+  }
+  runtimeVoiceStreamNodes = [];
   if (typeof window !== "undefined" && window.speechSynthesis) {
     window.speechSynthesis.cancel();
   }
@@ -491,6 +510,180 @@ export async function playRuntimeVoiceBlob(
   return completed;
 }
 
+// ============== 流式语音播放（PCM 边收边播） ==============
+/** 流式播放结果：played=已出声 / unsupported=后端不支持流式（回落非流式）/ failed=播放中失败 */
+export type RuntimeVoiceStreamResult = "played" | "unsupported" | "failed";
+
+/**
+ * 获取（或创建）流式播放用的 Web Audio 上下文
+ *
+ * 优先按 PCM 原生采样率 24000 建上下文，省掉重采样；个别浏览器不支持指定采样率时
+ * 退回默认上下文（AudioBuffer 带自己的采样率，浏览器播放时会自动重采样）。
+ */
+function ensureRuntimeVoiceAudioContext(sampleRate: number): AudioContext {
+  if (runtimeVoiceAudioContext && runtimeVoiceAudioContext.state !== "closed") {
+    return runtimeVoiceAudioContext;
+  }
+  try {
+    runtimeVoiceAudioContext = new AudioContext({ sampleRate });
+  } catch {
+    runtimeVoiceAudioContext = new AudioContext();
+  }
+  return runtimeVoiceAudioContext;
+}
+
+/**
+ * 流式播放一段语音：收到第一块 PCM 就开始出声
+ *
+ * 用途：语音模型「调用模式=流式」时走这条通道，不再等后端把整段音频落盘成 URL。
+ * 返回 unsupported 时表示后端拒绝（模型不支持真流式），调用方应回落非流式通道；
+ * 返回 failed 表示流已经开始或播放中断，调用方按播放失败处理（可重试）。
+ *
+ * @param binding 语音绑定（取 configId / 音色 id）
+ * @param segment 待合成的分段文本
+ * @param manual 是否手动试听（影响提示文案）
+ * @param waitForCompletion 是否等整段播完（自动朗读=true，手动试听=false）
+ * @param onPlay 首块音频真正开始出声时回调（用于把气泡切到"播放中"）
+ */
+export async function playRuntimeVoiceStreamSegment(
+  binding: VoiceBindingDraft,
+  segment: string,
+  manual: boolean,
+  waitForCompletion: boolean,
+  onPlay?: () => void,
+): Promise<RuntimeVoiceStreamResult> {
+  const controller = new AbortController();
+  runtimeVoiceStreamAbort = controller;
+  let response: Response;
+  try {
+    response = await getStore().previewVoiceStream(
+      {
+        configId: binding.configId,
+        roleId: binding.roleId || "",
+        text: segment,
+        mode: "text",
+        voiceId: binding.presetId || "",
+      },
+      controller.signal,
+    );
+  } catch (err) {
+    if (runtimeVoiceStreamAbort === controller) runtimeVoiceStreamAbort = null;
+    // 用户主动打断不算"不支持"，直接判失败，避免又走一遍非流式把声音播出来
+    if (controller.signal.aborted) return "failed";
+    console.warn("[voiceGenPlay] 流式语音不可用，回落非流式", {
+      error: String((err as Error)?.message || err),
+      segment: segment.slice(0, 40),
+    });
+    return "unsupported";
+  }
+
+  const headerRate = Number(response.headers.get("X-Audio-Sample-Rate") || "");
+  // 自定义响应头可能被浏览器 CORS 策略隐藏（未 expose），此时从 Content-Type 的 rate 参数兜底
+  const contentType = String(response.headers.get("Content-Type") || "");
+  const contentTypeRate = Number(/rate=(\d+)/i.exec(contentType)?.[1] || "");
+  const sampleRate = [headerRate, contentTypeRate].find((value) => Number.isFinite(value) && value > 0) || 24000;
+  const ctx = ensureRuntimeVoiceAudioContext(sampleRate);
+  if (ctx.state === "suspended") {
+    // 自动播放策略下上下文是 suspended：只发起 resume，不阻塞等待
+    // （没有用户手势时 resume 可能一直 pending，等它会卡死整个播放流程）
+    ctx.resume().catch(() => undefined);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) return "failed";
+
+  WebDebugLogUtil.log("[voice lifecycle] ⑦ 流式语音开始接收 PCM", {
+    sampleRate,
+    segment: segment.slice(0, 40),
+    waitForCompletion,
+  });
+
+  let nextTime = ctx.currentTime + 0.06; // 留一点调度余量，避免第一块就被判"过时"
+  let started = false;
+  /** 首块音频排入队列时 resolve，用于手动试听"出了声就返回" */
+  let markFirstChunk: (() => void) | null = null;
+  const firstChunk = new Promise<void>((resolve) => {
+    markFirstChunk = resolve;
+  });
+  let carry: Uint8Array = new Uint8Array(0); // 奇数长度字节的跨块残留
+
+  /** 把一块 PCM16LE 字节排进播放队列 */
+  const scheduleChunk = (bytes: Uint8Array) => {
+    const merged = carry.length ? new Uint8Array([...carry, ...bytes]) : bytes;
+    const evenLength = merged.length - (merged.length % 2);
+    carry = evenLength === merged.length ? new Uint8Array(0) : merged.slice(evenLength);
+    if (!evenLength) return;
+    const int16 = new Int16Array(merged.buffer.slice(merged.byteOffset, merged.byteOffset + evenLength));
+    if (!int16.length) return;
+    const buffer = ctx.createBuffer(1, int16.length, sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < int16.length; i += 1) channel[i] = int16[i] / 32768;
+    const node = ctx.createBufferSource();
+    node.buffer = buffer;
+    node.connect(ctx.destination);
+    node.start(nextTime);
+    runtimeVoiceStreamNodes.push(node);
+    node.onended = () => {
+      runtimeVoiceStreamNodes = runtimeVoiceStreamNodes.filter((item) => item !== node);
+    };
+    nextTime += buffer.duration;
+    if (!started) {
+      started = true;
+      onPlay?.();
+      WebDebugLogUtil.log("[voice lifecycle] ⑩ 流式音频开始出声", { sampleRate });
+      markFirstChunk?.();
+    }
+  };
+
+  /** 持续读流并排入队列；读完或出错就结束 */
+  const pump = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (controller.signal.aborted) throw new Error("流式播放已打断");
+      if (value?.length) scheduleChunk(value);
+    }
+  })();
+  // 提前返回（手动试听）时也要兜住 pump 的异常，避免 unhandled rejection
+  const pumpGuard = pump.catch((err) => {
+    if (!controller.signal.aborted) {
+      console.error("[voiceGenPlay] 流式播放中断", { error: String((err as Error)?.message || err) });
+    }
+    throw err;
+  });
+  pumpGuard.catch(() => undefined);
+
+  await Promise.race([firstChunk, pumpGuard.catch(() => undefined)]);
+  if (runtimeVoiceStreamAbort === controller) {
+    if (!waitForCompletion) return started ? "played" : "failed";
+  }
+  if (!started) {
+    // 一个字节都没收到：判失败，让上层重试或回落
+    return "failed";
+  }
+  if (ctx.state !== "running") {
+    // 自动播放被拦（上下文没跑起来）：音频块已排进队列但不会出声，
+    // 交回上层按失败处理，避免"以为播了其实静音"，让老的播放链路接管提示
+    console.warn("[voiceGenPlay] AudioContext 未运行，流式播放判定失败", { state: ctx.state });
+    return "failed";
+  }
+  if (!waitForCompletion) {
+    // 手动试听：出声即算成功，剩余音频在后台继续排入队列播放
+    return "played";
+  }
+  try {
+    await pumpGuard;
+  } catch {
+    return "failed";
+  }
+  if (runtimeVoiceStreamAbort === controller) runtimeVoiceStreamAbort = null;
+  // 等队列播完：nextTime 是最后一块的结束时间
+  const remainMs = Math.max(0, (nextTime - ctx.currentTime) * 1000) + 150;
+  await sleep(remainMs);
+  WebDebugLogUtil.log("[voice lifecycle] ⑪ 流式音频播放完毕", { remainMs });
+  return "played";
+}
+
 // ============== 浏览器语音降级 ==============
 export async function replayWithBrowserSpeech(content: string, waitForCompletion = false): Promise<boolean> {
   if (typeof window === "undefined" || !window.speechSynthesis) {
@@ -568,6 +761,11 @@ export async function playMessageAudioWithBinding(
   }
   const segments = splitSpeechSegments(speakable, segmentOptions);
   if (!segments.length) return false;
+  // 调用模式=流式且是预置音色文本模式时，优先走"边收边播"通道；
+  // 后端若是模型不支持真流式（400），streamSettled 置位后本消息余下分段直接走非流式。
+  const streamModeEnabled = getStore().voiceCallModeFor(binding.configId) === "stream" && binding.mode === "text";
+  let streamSettled = !streamModeEnabled;
+  WebDebugLogUtil.log("[voiceGenPlay] 调用模式", { streamModeEnabled, configId: binding.configId, mode: binding.mode });
   setRuntimeVoiceIndicator(message, "loading", messageUiKey(message));
   for (const segment of segments) {
     let segmentPlayed = false;
@@ -581,6 +779,23 @@ export async function playMessageAudioWithBinding(
       }
       try {
         setRuntimeVoiceIndicator(message, "loading", messageUiKey(message));
+        // 流式通道：首块音频就能出声，长台词体感提升最明显
+        if (!streamSettled) {
+          const streamResult = await playRuntimeVoiceStreamSegment(binding, segment, manual, waitForCompletion, () => {
+            setRuntimeVoiceIndicator(message, "playing", messageUiKey(message));
+          });
+          WebDebugLogUtil.log("[voiceGenPlay] 流式播放结果", { streamResult, segment: segment.slice(0, 30), attempt });
+          if (streamResult === "played") {
+            segmentPlayed = true;
+            break;
+          }
+          if (streamResult === "unsupported") {
+            // 本消息余下分段不再尝试流式，避免每次都多打一次请求
+            streamSettled = true;
+          } else {
+            throw new Error("流式朗读失败");
+          }
+        }
         WebDebugLogUtil.log("[voiceGenPlay] calling resolveRuntimeVoiceUrl", { segment: segment.slice(0, 30), attempt });
         const audioUrl = await resolveRuntimeVoiceUrl(binding, segment);
         WebDebugLogUtil.log("[voiceGenPlay] resolveRuntimeVoiceUrl result", {

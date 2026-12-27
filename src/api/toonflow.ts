@@ -1157,7 +1157,7 @@ export class ToonflowApi {
   async previewVoiceStream(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
     const { token } = this.getConfig();
     const auth = normalizeToken(token);
-    const response = await fetch(this.url("/voice/previewStream"), {
+    const response = await fetch(this.url("/voice/preview/previewStream"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
