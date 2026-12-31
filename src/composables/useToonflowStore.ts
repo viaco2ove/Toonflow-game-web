@@ -100,6 +100,7 @@ type RuntimeChatTraceItem = {
 type PendingSessionOrchestrationPrefetch = {
   sessionId: string;
   triggerMessageId: number;
+  interruptSpeech: boolean;
   promise: Promise<SessionOrchestrationResult>;
 };
 
@@ -1214,6 +1215,9 @@ function createToonflowStore() {
   let continueSessionNarrativePromise: Promise<boolean> | null = null;
   let continueDebugNarrativePromise: Promise<boolean> | null = null;
   let pendingSessionOrchestrationPrefetch: PendingSessionOrchestrationPrefetch | null = null;
+  // 每次点击插嘴递增一次。用于区分"发送前已有的插嘴标记"与"本轮处理期间新点的插嘴"，
+  // 避免 sendMessage 结束时把处理中途新点的插嘴误清掉。
+  let interruptSpeechClickSeq = 0;
   /**
    * 编排检测器：每 n 秒检查一次编排状态，发现停摆时自动恢复。
    *
@@ -1791,7 +1795,8 @@ function createToonflowStore() {
     ) {
       return;
     }
-    const promise = api.orchestrateSession(sessionId, { interruptSpeech: state.interruptSpeechPending });
+    const interruptSpeech = state.interruptSpeechPending;
+    const promise = api.orchestrateSession(sessionId, { interruptSpeech });
     WebDebugLogUtil.log("[orchestrateSession] promise", promise);
     // 异步打印结果，同时记录到 lastPrefetchSnapshot 供检测器读取
     promise.then(data => {
@@ -1818,6 +1823,7 @@ function createToonflowStore() {
     pendingSessionOrchestrationPrefetch = {
       sessionId,
       triggerMessageId: Number(triggerMessageId),
+      interruptSpeech,
       promise,
     };
   }
@@ -1929,7 +1935,7 @@ function createToonflowStore() {
     const pending = pendingSessionOrchestrationPrefetch;
     let result: SessionOrchestrationResult;
     // 优先消费预取编排：只要是同一个会话的预取就消费
-    if (pending && pending.sessionId === sessionId) {
+    if (pending && pending.sessionId === sessionId && pending.interruptSpeech === state.interruptSpeechPending) {
       WebDebugLogUtil.log("[orchestrateSession] 消费预取编排", {
         prefetchTriggerId: pending.triggerMessageId,
         currentTriggerId: Number(triggerMessageId),
@@ -1945,6 +1951,18 @@ function createToonflowStore() {
         throw err;
       }
       WebDebugLogUtil.log("[orchestrateSession] pending.promise result", result);
+      // 插嘴可能发生在上面 await 旧预取之后；此时旧结果已不能代表当前请求意图。
+      if (pending.interruptSpeech !== state.interruptSpeechPending) {
+        WebDebugLogUtil.log("[orchestrateSession] 丢弃插嘴状态变化前的预取结果");
+        try {
+          result = await api.orchestrateSession(sessionId, { interruptSpeech: state.interruptSpeechPending });
+        } catch (err) {
+          if (err instanceof OrchestrationApiError) {
+            throw new OrchestrationError(err.orchestrationError);
+          }
+          throw err;
+        }
+      }
     } else {
       clearPendingSessionOrchestrationPrefetch();
       try {
@@ -8474,6 +8492,10 @@ function createToonflowStore() {
       state.notice = "当前没有进行中的故事";
       return false;
     }
+    // 点击前预取的编排不含本次插嘴标记，不能在后续流程中被当成当前结果消费。
+    // 清除本地预取引用后，下一次 resolveSessionOrchestration 会重新发带标记的请求。
+    clearPendingSessionOrchestrationPrefetch();
+    interruptSpeechClickSeq += 1;
     state.interruptSpeechPending = true;
     // 正在生成台词/编排中：本轮已在跑，标记随下一轮编排请求生效
     if (state.sendPending || state.runtimeProcessingPending) {
@@ -8626,9 +8648,14 @@ function createToonflowStore() {
       }
       const optimistic = appendLocalPendingPlayerMessage(content);
       state.sendText = "";
+      // 发送开始时的插嘴点击序号：若本轮处理期间用户又点了插嘴，那是新的请求，不能被清掉。
+      const interruptSeqAtSendStart = interruptSpeechClickSeq;
       await performSessionPlayerMessage(content, optimistic.id);
       // ★ 插嘴标记消费完成：用户已成功发言，清除插嘴状态（后端该轮编排已安排过用户发言）
-      state.interruptSpeechPending = false;
+      // 本轮处理期间若再次点击插嘴，保留新的插嘴请求，交给下一轮编排生效。
+      if (interruptSpeechClickSeq === interruptSeqAtSendStart) {
+        state.interruptSpeechPending = false;
+      }
     } catch (error) {
       const message = `发送失败：${asUiErrorMessage(error)}`;
       if (!state.debugMode) {
