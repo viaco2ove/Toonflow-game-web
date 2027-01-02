@@ -4,6 +4,7 @@ import LayeredAvatar from "./LayeredAvatar.vue";
 import { useToonflowStore } from "../composables/useToonflowStore";
 import { pluginRuntime } from "../composables/usePluginRuntime";
 import {estimateRevealDelayMs, useOrchestrationVoiceFlow} from "../composables/orchestrationVoiceFlow";
+import { resolveRuntimeVoiceUrl } from "../composables/orchestrationVoiceFlow/voiceGenPlay";
 import { useWebpAvatar } from "../composables/useWebpAvatar";
 import type { MessageItem, OrchestratorRuntimeMeta, RoleParameterCard, RuntimeEventDigestItem, RuntimeRetryMessageMeta, StageProgress, StageProgressStatus, StoryRole, VoiceBindingDraft, VoiceMixItem } from "../types/toonflow";
 import { fileToDataUrl } from "../utils/file";
@@ -1843,6 +1844,16 @@ function onPluginIframeMessage(event: MessageEvent) {
     void handlePluginData(d);
     return;
   }
+  // ★ 插件小游戏「后端语音」：iframe 请求宿主用自己的语音模型合成台词
+  if (d.type === "tf_plugin_tts") {
+    void handlePluginTts(d);
+    return;
+  }
+  // ★ 插件小游戏「语音输入」：iframe 录音后交给宿主用自己的 ASR 模型转文字
+  if (d.type === "tf_plugin_asr") {
+    void handlePluginAsr(d);
+    return;
+  }
   // ★ game.md 对话功能：插件小游戏内角色发言同步到 Toonflow-game-web 聊天框
   if (d.type === "tf_plugin_chat") {
     const speaker = String(d?.speaker || "旁白");
@@ -1927,6 +1938,92 @@ async function handlePluginData(d: any) {
       updatedAt: Number(res?.updatedAt || 0),
     });
   } catch (err) {
+    send({ ok: false, error: String(err) });
+  }
+}
+
+/**
+ * 插件小游戏请求「后端语音」：插件 iframe 无鉴权、也不该知道 TTS 配置，
+ * 所以由宿主用自己的语音模型（旁白/角色音色绑定）合成，回一个 audioUrl 给 iframe 播。
+ *   插件 → {type:"tf_plugin_tts", reqId, text, style:"judge|narr|role"}
+ *   宿主 → {type:"tf_plugin_tts_result", reqId, ok, audioUrl, error}
+ * 合成失败/未绑定音色时 ok=false，插件侧自动回落浏览器朗读，不影响对局。
+ */
+async function handlePluginTts(d: any) {
+  const reqId = String(d?.reqId || "");
+  const text = String(d?.text || "").trim();
+  const style = String(d?.style || "narr");
+  const send = (payload: Record<string, unknown>) => {
+    const frame = pluginIframeEl.value;
+    if (!frame?.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: "tf_plugin_tts_result", reqId, ...payload }, "*");
+    } catch {
+      /* ignore */
+    }
+  };
+  if (!text) {
+    send({ ok: false, error: "空文本" });
+    return;
+  }
+  try {
+    const binding =
+      style === "role"
+        ? roleVoiceBinding(roleCards.value.find((item) => item.roleType !== "player")) || narratorVoiceBinding()
+        : narratorVoiceBinding() || roleVoiceBinding(roleCards.value.find((item) => item.roleType !== "player"));
+    if (!binding) {
+      send({ ok: false, error: "当前会话没有可用的语音绑定" });
+      return;
+    }
+    const rawUrl = await resolveRuntimeVoiceUrl(binding, text.slice(0, 160));
+    if (!rawUrl) {
+      send({ ok: false, error: "未返回试听音频" });
+      return;
+    }
+    // iframe 与宿主不同源/不同端口，相对路径要补成绝对地址
+    let audioUrl = String(rawUrl);
+    if (!/^https?:\/\//i.test(audioUrl) && !audioUrl.startsWith("data:")) {
+      const base = String((store.api as any)?.getConfig?.().baseUrl || "").replace(/\/+$/, "");
+      if (base) audioUrl = `${base}${audioUrl.startsWith("/") ? "" : "/"}${audioUrl}`;
+    }
+    WebDebugLogUtil.log("[aiGame][plugin] 后端语音合成完成", { reqId, style, len: text.length });
+    send({ ok: true, audioUrl });
+  } catch (err) {
+    send({ ok: false, error: String(err) });
+  }
+}
+
+/**
+ * 插件小游戏「语音输入」：插件 iframe 无鉴权，也不该知道 ASR 配置，
+ * 所以由宿主用自己的语音模型（storyAsrModel，/voice/transcribe）把录音转成文字。
+ *   插件 → {type:"tf_plugin_asr", reqId, audio:"data:audio/webm;base64,…", lang:"zh"}
+ *   宿主 → {type:"tf_plugin_asr_result", reqId, ok, text, error}
+ * 失败时插件侧自动回落浏览器实时识别，不影响对局。
+ */
+async function handlePluginAsr(d: any) {
+  const reqId = String(d?.reqId || "");
+  const audio = String(d?.audio || "");
+  const send = (payload: Record<string, unknown>) => {
+    const frame = pluginIframeEl.value;
+    if (!frame?.contentWindow) return;
+    try {
+      frame.contentWindow.postMessage({ type: "tf_plugin_asr_result", reqId, ...payload }, "*");
+    } catch {
+      /* ignore */
+    }
+  };
+  if (!audio) {
+    send({ ok: false, error: "没有录音" });
+    return;
+  }
+  const t0 = Date.now();
+  try {
+    const text = await store.transcribeRuntimeVoice(audio, String(store.state.currentSessionId || ""));
+    WebDebugLogUtil.log("[aiGame][plugin] 语音输入识别完成", { reqId, len: text.length, ms: Date.now() - t0, bytes: audio.length });
+    if (!text) send({ ok: false, error: "没听出内容" });
+    else send({ ok: true, text });
+  } catch (err) {
+    WebDebugLogUtil.log("[aiGame][plugin] 语音输入识别失败", { reqId, err: String(err) });
     send({ ok: false, error: String(err) });
   }
 }
